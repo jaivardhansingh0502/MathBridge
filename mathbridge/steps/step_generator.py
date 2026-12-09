@@ -369,6 +369,8 @@ SPECIAL_INTEGRAL_FUNCTIONS = {
     "lowergamma": "Lower Incomplete Gamma Function",
     "uppergamma": "Upper Incomplete Gamma Function",
     "polylog": "Polylogarithm Li",
+    "hyper": "Hypergeometric Function ₂F₁",
+    "meijerg": "Meijer G-Function",
 }
 
 

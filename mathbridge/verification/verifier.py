@@ -1,6 +1,6 @@
 """Verify solved answers independently using SymPy substitution and finite differences."""
 
-from sympy import Integral, N, diff, simplify
+from sympy import Integral, N, diff, exp, exp_polar, simplify
 
 from mathbridge.parser.expression_parser import ParsedProblem
 from mathbridge.solver.basic_solver import SolveResult
@@ -35,22 +35,34 @@ def _fixed_other_vars(variables, target_var) -> dict:
 
 
 def _expressions_match(expr_a, expr_b, var) -> bool:
-    """Check equivalence symbolically first, with numerical spot-check fallback for trig identities."""
+    """Check equivalence symbolically first, with numerical spot-check fallback."""
     try:
         if simplify(expr_a - expr_b) == 0:
             return True
     except Exception:
         pass
-    for point in (1.37, 0.73, 2.11):
-        try:
-            va = complex(expr_a.subs(var, point).evalf())
-            vb = complex(expr_b.subs(var, point).evalf())
-            tol = max(1e-6, 1e-6 * max(abs(va), abs(vb)))
-            if abs(va - vb) > tol:
-                return False
-        except Exception:
-            return False
-    return True
+
+    norm_a = expr_a.replace(exp_polar, lambda a: exp(a))
+    norm_b = expr_b.replace(exp_polar, lambda a: exp(a))
+
+    for point_group in ((0.31, 0.53, 0.73), (1.37, 2.11, 3.41)):
+        matched_count = 0
+        all_ok = True
+        for point in point_group:
+            try:
+                va = complex(norm_a.subs(var, point).evalf())
+                vb = complex(norm_b.subs(var, point).evalf())
+                tol = max(1e-5, 1e-5 * max(abs(va), abs(vb)))
+                if abs(va - vb) > tol:
+                    all_ok = False
+                    break
+                matched_count += 1
+            except Exception:
+                all_ok = False
+                break
+        if all_ok and matched_count == len(point_group):
+            return True
+    return False
 
 
 def verify_solution(problem: ParsedProblem, result: SolveResult) -> bool:

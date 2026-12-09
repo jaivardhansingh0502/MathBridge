@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-from sympy import E, Expr, Pow, Symbol, acos, asin, atan, csc, oo, pi
+from sympy import E, Expr, Pow, Symbol, acos, asin, atan, csc, nan, oo, pi, zoo
 from sympy.parsing.sympy_parser import (
     convert_xor,
     implicit_multiplication_application,
@@ -81,11 +81,16 @@ def _rewrite_function_powers(text: str) -> str:
         text = text[: match.start()] + replacement + text[idx:]
 
 
+_INVALID_WORDS = {"undefined", "null", "none", "nan", "error"}
+
+
 def _parse_side(text: str, evaluate: bool = True) -> Expr:
     """Parse one side of a math expression or equation into a SymPy Expr."""
     cleaned = _rewrite_function_powers(text.strip())
     if not cleaned:
         raise ValueError("Expression side cannot be empty.")
+    if cleaned.lower() in _INVALID_WORDS:
+        raise ValueError(f"Invalid mathematical expression: '{cleaned}'.")
     try:
         expr = parse_expr(
             cleaned,
@@ -98,6 +103,8 @@ def _parse_side(text: str, evaluate: bool = True) -> Expr:
 
     if not isinstance(expr, Expr):
         raise ValueError(f"Unsupported math expression: '{cleaned}'")
+    if expr.has(zoo, nan):
+        raise ValueError("Division by zero or undefined expression.")
     return expr
 
 
