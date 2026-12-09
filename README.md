@@ -131,8 +131,8 @@ MathBridge/
 | `tests/test_500_differentiation.py` | 10 progressive difficulty levels (constants to nested chains) | 501 |
 | `tests/test_200_partial_differentiation.py` | Single partials, 2D/3D gradients, trig/exp/log & mixed partials | 201 |
 | `tests/test_600_integration.py` | 12 textbook calculus families (indefinite & definite) | 601 |
-| `tests/test_100_user_integration.py` | User benchmark suite (basic, special functions, definite & invalid inputs) | 101 |
-| `tests/test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_integration.py`, `test_setup.py` | Core unit, formatting, validation & edge-case tests | 44 |
+| `tests/test_integration.py` | Core, special-function, definite & 100 user benchmark integration cases | 111 |
+| `tests/test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_setup.py` | Core unit, formatting, validation & edge-case tests | 34 |
 
 ---
 
