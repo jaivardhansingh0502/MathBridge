@@ -3,17 +3,25 @@
 from mathbridge.classifier.problem_classifier import classify_problem
 from mathbridge.parser.expression_parser import parse_math_input
 from mathbridge.solver.basic_solver import solve_basic_problem
+from mathbridge.steps.step_generator import generate_steps
 from mathbridge.verification.verifier import verify_solution
 
 
 def solve_text(user_input: str) -> str:
-    """Run the parse -> classify -> solve -> verify pipeline and format output."""
+    """Run the parse -> classify -> solve -> steps -> verify pipeline and format output."""
     problem = parse_math_input(user_input)
     classification = classify_problem(problem)
     result = solve_basic_problem(problem, classification)
+    explanation = generate_steps(problem, classification, result)
     verified = verify_solution(problem, result)
 
-    lines = [f"Detected : {classification.label}"]
+    lines = [
+        f"Detected : {classification.label}",
+        f"Method   : {explanation.method}",
+        "Steps    :",
+    ]
+    for index, step in enumerate(explanation.steps, start=1):
+        lines.append(f"  {index}. {step}")
 
     if result.category == "equation":
         var = result.extra["variable"]
