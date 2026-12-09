@@ -229,6 +229,16 @@ def _derivative_steps(problem: ParsedProblem, result: SolveResult) -> StepExplan
         steps.append(f"Simplify: {format_math(answer)}")
         return StepExplanation(method="Chain Rule", steps=steps)
 
+    if isinstance(expr, Pow) and expr.base.has(var) and expr.exp.has(var):
+        steps.append("Apply Logarithmic Differentiation: take ln of both sides since both base and exponent depend on " + str(var))
+        steps.append(f"Result: {format_math(answer)}")
+        return StepExplanation(method="Logarithmic Differentiation", steps=steps)
+
+    if isinstance(expr, Pow) and not expr.base.has(var) and expr.exp.has(var):
+        steps.append(f"Apply Exponential Derivative Rule: d/d{var}(a^u) = a^u · ln(a) · u'")
+        steps.append(f"Result: {format_math(answer)}")
+        return StepExplanation(method="Exponential Derivative Rule", steps=steps)
+
     if isinstance(expr, Pow) and expr.base != var and expr.base.has(var):
         inner = expr.base
         du = diff(inner, var)

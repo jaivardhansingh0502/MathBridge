@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-from sympy import E, Expr, Pow, Symbol
+from sympy import E, Expr, Pow, Symbol, acos, asin, atan
 from sympy.parsing.sympy_parser import (
     convert_xor,
     implicit_multiplication_application,
@@ -18,7 +18,7 @@ TRANSFORMATIONS = standard_transformations + (
     implicit_multiplication_application,
     convert_xor,
 )
-LOCAL_DICT = {"e": E}
+LOCAL_DICT = {"e": E, "arcsin": asin, "arccos": acos, "arctan": atan}
 
 
 @dataclass(frozen=True)

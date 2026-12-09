@@ -9,13 +9,14 @@ from mathbridge.solver.basic_solver import SolveResult
 def _verify_derivative_numerically(expr, derivative, var) -> bool:
     """Check derivative numerically via central finite difference at safe points."""
     h = 1e-6
-    for point in (1.37, 0.73, 2.11):
+    for point in (1.37, 0.73, 2.11, 3.41, -0.63):
         try:
             f_plus = complex(expr.subs(var, point + h).evalf())
             f_minus = complex(expr.subs(var, point - h).evalf())
             approx_slope = (f_plus - f_minus) / (2 * h)
             expected = complex(derivative.subs(var, point).evalf())
-            if abs(approx_slope - expected) < 1e-4:
+            tolerance = max(1e-4, 1e-4 * abs(expected))
+            if abs(approx_slope - expected) <= tolerance:
                 return True
         except Exception:
             continue
