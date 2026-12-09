@@ -15,29 +15,56 @@
 
 ## Overview
 
-**MathBridge AI** is designed to help students solve mathematical problems—from algebra to calculus—with **clear step-by-step explanations** and **independent answer verification**, rather than just spitting out a final number.
+**MathBridge AI** helps students solve mathematical problems—from algebra to multivariable calculus—with **clear step-by-step explanations** and **independent answer verification**, instead of just outputting a final number.
 
 **Development philosophy:** *"Build the mathematical brain first. Then build the eyes."*
-Right now, **Milestone 1 (`Mathematics Solver v0.1`)** runs as a fast, verified terminal platform while the solver, step engine, and test suites are built out before adding handwriting recognition and Apple Shortcuts integration.
+**Milestone 1 (`Mathematics Solver v0.1`)** is now complete as a modular, tested terminal platform before moving to Milestone 2 (handwriting recognition) and Apple Shortcuts integration.
 
 ---
 
-## Currently Supported Features
+## Supported Features (Milestone 1)
 
-| Category | Examples | Highlights |
+| Category | Example Inputs | Capabilities |
 | :--- | :--- | :--- |
-| **Expressions & Powers** | `3^2 + 4^2`, `(x + 2)^2` | Detects squares/powers, simplifies & expands |
+| **Expressions & Powers** | `3^2 + 4^2`, `(x + 2)^2` | Square/power detection, expansion & simplification |
 | **Equations** | `2x + 4 = 10`, `x^2 + 5x + 6 = 0`, `x^3 + 3x^2 + 5x = 86` | Degree-aware labels (Linear, Quadratic, Cubic), factoring & quadratic formula steps |
 | **Systems of Equations** | `xy = 6, x + y = 6`, `2x + y = 10, x - y = 2` | Automatic `xy` → `x·y` splitting, linear & nonlinear systems |
 | **Equality Checks** | `3^2 + 4^2 = 5^2` | Verifies symbolic or numeric identities (`True` / `False`) |
-| **Differentiation** | `diff x^3 * sin(x)`, `d/dx e^(2x)`, `diff (x^2 + 1)^4` | Product, Quotient, Chain, Power, Trig, Inverse Trig, Exp/Log rules + numerical verification |
+| **Differentiation** | `diff x^3 * sin(x)`, `d/dx e^(2x)`, `diff (x^2 + 1)^4` | Power, Product, Quotient, Chain, Trig, Inverse Trig, Exp/Log & Log-Diff rules + finite-difference verification |
 | **Partial Differentiation** | `partial x^2*y + y^3`, `partial x^3*y^2 wrt x, y` | Single-variable, full gradient (`∂f/∂x, ∂f/∂y`), and mixed higher-order partials |
-| **Integration** | `integrate x*cos(x)`, `integrate 2x*cos(x^2)`, `integrate sin(x) from 0 to pi` | Indefinite & definite, u-substitution, integration by parts (LIATE), FTC + derivative verification |
-| **Clean Formatting** | `√`, `∛`, `²`, `³`, `≈` | Readable Unicode math output + decimal approximations for complex/radical roots |
+| **Integration** | `integrate x*cos(x)`, `integrate 2x*cos(x^2)`, `integrate sin(x) from 0 to pi` | Indefinite & definite, u-substitution, IBP (LIATE), textbook $e^{kx}(k\,f + f')$ cancellation, FTC + derivative verification |
+| **Clean Formatting** | `√`, `∛`, `²`, `³`, `≈` | Readable Unicode math output + decimal approximations for radical/complex roots |
 
 ---
 
-## Example Terminal Session
+## Example Terminal Sessions
+
+```text
+MathBridge > integrate x*cos(x)
+Detected : Indefinite Integration
+Method   : Integration by Parts
+Steps    :
+  1. Set up indefinite integral: ∫ (x · cos(x)) dx
+  2. Apply Integration by Parts (LIATE): let u = x, dv = cos(x) dx
+  3. Compute du = (1) dx and v = sin(x)
+  4. Use ∫ u dv = u·v - ∫ v du
+  5. Result: x · sin(x) + cos(x) + C
+Answer   : ∫ (x · cos(x)) dx = x · sin(x) + cos(x) + C
+Verified : True
+```
+
+```text
+MathBridge > integrate e^x * (tan(x) + sec(x)^2)
+Detected : Indefinite Integration
+Method   : Exponential Cancellation Rule
+Steps    :
+  1. Set up indefinite integral: ∫ ((tan(x) + sec(x)²)·exp(x)) dx
+  2. Recognize textbook pattern ∫ e^(kx)·(k·f(x) + f'(x)) dx = e^(kx)·f(x) + C
+  3. Here e^(kx) = exp(x) and f(x) = tan(x)
+  4. Result: exp(x)·tan(x) + C
+Answer   : ∫ ((tan(x) + sec(x)²)·exp(x)) dx = exp(x)·tan(x) + C
+Verified : True
+```
 
 ```text
 MathBridge > diff x^3 * sin(x)
@@ -71,6 +98,16 @@ Verified : True
 
 ---
 
+## Command Cheatsheet
+
+- **Equations:** `2x + 4 = 10` · `x^2 + 5x + 6 = 0` · `x^3 + 3x^2 + 5x = 86`
+- **Systems:** `xy = 6, x + y = 6` · `2x + y = 10, x - y = 2`
+- **Differentiation:** `diff x^3 * sin(x)` · `d/dx (x^2 + 1)^4` · `diff t^2 wrt t`
+- **Partial Differentiation:** `partial x^2*y + y^3` · `del/del x sin(xy)` · `partial x^3*y^2 wrt x, y`
+- **Integration:** `integrate x*cos(x)` · `integrate 2x * cos(x^2) dx` · `integrate sin(x) from 0 to pi`
+
+---
+
 ## Project Architecture
 
 ```text
@@ -79,12 +116,22 @@ MathBridge/
 │   ├── main.py                  # Interactive terminal CLI entry point
 │   ├── parser/                  # Expression & command parsing (SymPy transformations)
 │   ├── classifier/              # Problem type & polynomial degree detection
-│   ├── solver/                  # Symbolic solving engine (SymPy)
+│   ├── solver/                  # Symbolic solving engine (SymPy + textbook cancellation)
 │   ├── steps/                   # Step-by-step tutor + Unicode math formatter
-│   └── verification/            # Independent root substitution & finite-difference checks
-├── tests/                       # 1,546 automated pytest cases (algebra, differentiation, partial, integration)
+│   └── verification/            # Independent substitution, quadrature & finite-difference checks
+├── tests/                       # 1,546 automated pytest cases
 └── requirements.txt             # Minimal Python dependencies (sympy, pytest)
 ```
+
+### Automated Test Suite (`1,546 passing`)
+
+| Test File | Scope | Cases |
+| :--- | :--- | :--- |
+| `tests/test_200_equations.py` | Linear, quadratic, systems, squares & equality checks | 201 |
+| `tests/test_500_differentiation.py` | 10 progressive difficulty levels (constants to nested chains) | 501 |
+| `tests/test_200_partial_differentiation.py` | Single partials, 2D/3D gradients, trig/exp/log & mixed partials | 201 |
+| `tests/test_600_integration.py` | 12 textbook calculus families (indefinite & definite) | 601 |
+| `tests/test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_integration.py`, `test_setup.py` | Core unit, formatting, validation & edge-case tests | 42 |
 
 ---
 
@@ -121,11 +168,11 @@ python -m pytest
 
 ## Roadmap
 
-- [x] **v0.1 Foundation:** Modular pipeline (`parser → classifier → solver → steps → verification`)
-- [x] **Algebra & Systems:** Expressions, squares, linear/quadratic/cubic equations, 2-variable systems + 200 tests
-- [x] **Differentiation:** Power, Product, Quotient, Chain, Trig, Inverse Trig, Exp/Log rules + 500 progressive tests
-- [x] **Partial Differentiation:** Single, gradient, and mixed higher-order partials + 200 tests
-- [x] **Milestone 1 Complete — Integration:** Indefinite & definite integration, u-substitution, integration by parts, derivative verification
+- [x] **Milestone 1 Complete (`v0.1` Mathematical Brain):**
+  - Modular architecture (`parser → classifier → solver → steps → verification`)
+  - Algebra, systems of equations, degree-aware polynomials & Unicode formatting
+  - Differentiation, partial differentiation, indefinite & definite integration
+  - **1,546 passing automated tests**
 - [ ] **Milestone 2:** Handwriting Recognition (image preprocessing + math OCR / LaTeX)
 - [ ] **Milestone 3:** End-to-End Pipeline (Image → Recognition → Solver → Verification)
 - [ ] **Milestone 4:** FastAPI Backend & Structured JSON API
