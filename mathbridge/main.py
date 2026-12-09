@@ -23,7 +23,15 @@ def solve_text(user_input: str) -> str:
     for index, step in enumerate(explanation.steps, start=1):
         lines.append(f"  {index}. {step}")
 
-    if result.category == "equation":
+    if result.category == "system":
+        if not result.answer:
+            lines.append("Answer   : No solution")
+        else:
+            for idx, sol in enumerate(result.answer, start=1):
+                pair = ", ".join(f"{var} = {val}" for var, val in sol.items())
+                label = "Answer   :" if len(result.answer) == 1 else f"Answer {idx} :"
+                lines.append(f"{label} {pair}")
+    elif result.category == "equation":
         var = result.extra["variable"]
         roots_text = ", ".join(str(r) for r in result.answer) if result.answer else "No solution"
         lines.append(f"Factored : {result.extra['factored']} = 0")
@@ -45,7 +53,9 @@ def solve_text(user_input: str) -> str:
 def main() -> None:
     """Start the interactive terminal loop."""
     print("MathBridge AI — Terminal Math Platform (type 'exit' to quit)")
-    print("Examples: 3^2 + 4^2  |  (x + 2)^2  |  2x + 4 = 10  |  x^2 + 5x + 6 = 0\n")
+    print(
+        "Examples: 3^2 + 4^2  |  (x + 2)^2  |  x^2 + 5x + 6 = 0  |  xy = 6, x + y = 5\n"
+    )
 
     while True:
         try:

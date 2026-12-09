@@ -23,7 +23,17 @@ def solve_basic_problem(
     problem: ParsedProblem,
     classification: ProblemClassification,
 ) -> SolveResult:
-    """Solve an equation, equality check, or expression."""
+    """Solve a system of equations, single equation, equality check, or expression."""
+    if classification.category == "system":
+        equations = [Eq(lhs, rhs) for lhs, rhs in problem.equations]
+        solutions = solve(equations, problem.variables, dict=True)
+        return SolveResult(
+            category="system",
+            label=classification.label,
+            answer=solutions,
+            extra={"variables": problem.variables},
+        )
+
     if classification.category == "equation":
         target = problem.variables[0]
         equation = Eq(problem.lhs, problem.rhs)

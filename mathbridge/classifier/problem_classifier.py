@@ -11,16 +11,34 @@ from mathbridge.parser.expression_parser import ParsedProblem
 class ProblemClassification:
     """Detected category and metadata for a parsed problem."""
 
-    category: str  # "equation" | "equality_check" | "expression"
+    category: str  # "system" | "equation" | "equality_check" | "expression"
     label: str
     has_square: bool
+
+
+def _is_linear_system(problem: ParsedProblem) -> bool:
+    """Return True if every equation in the system is linear in the variables."""
+    if not problem.variables:
+        return False
+    for lhs, rhs in problem.equations:
+        try:
+            poly = Poly(lhs - rhs, *problem.variables)
+            if poly.total_degree() > 1:
+                return False
+        except Exception:
+            return False
+    return True
 
 
 def _detect_square(problem: ParsedProblem) -> bool:
     """Return True if the problem contains a degree-2 polynomial or square power."""
     if problem.has_square:
         return True
-    exprs = [problem.lhs] if problem.rhs is None else [problem.lhs - problem.rhs]
+    exprs = (
+        [lhs - rhs for lhs, rhs in problem.equations]
+        if problem.equations
+        else [problem.lhs]
+    )
     for expr in exprs:
         if problem.variables:
             try:
@@ -35,6 +53,18 @@ def _detect_square(problem: ParsedProblem) -> bool:
 def classify_problem(problem: ParsedProblem) -> ProblemClassification:
     """Determine what kind of math problem the user entered."""
     has_square = _detect_square(problem)
+
+    if len(problem.equations) > 1:
+        label = (
+            "Linear System of Equations"
+            if _is_linear_system(problem)
+            else "Nonlinear System of Equations"
+        )
+        return ProblemClassification(
+            category="system",
+            label=label,
+            has_square=has_square,
+        )
 
     if problem.has_equals:
         if problem.variables:

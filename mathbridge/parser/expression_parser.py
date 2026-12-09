@@ -8,10 +8,12 @@ from sympy.parsing.sympy_parser import (
     convert_xor,
     implicit_multiplication_application,
     parse_expr,
+    split_symbols,
     standard_transformations,
 )
 
 TRANSFORMATIONS = standard_transformations + (
+    split_symbols,
     implicit_multiplication_application,
     convert_xor,
 )
@@ -24,6 +26,7 @@ class ParsedProblem:
     raw_input: str
     lhs: Expr
     rhs: Optional[Expr]
+    equations: list[tuple[Expr, Expr]]
     variables: list[Symbol]
     has_equals: bool
     has_power: bool
@@ -53,24 +56,67 @@ def _contains_square(expr: Expr) -> bool:
     )
 
 
+def _split_top_level(text: str) -> list[str]:
+    """Split multiple equations on ',' or ';' outside parentheses."""
+    parts: list[str] = []
+    current: list[str] = []
+    depth = 0
+    for ch in text:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}" and depth > 0:
+            depth -= 1
+        elif ch in ",;" and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        current.append(ch)
+    parts.append("".join(current).strip())
+    return [part for part in parts if part]
+
+
+def _parse_equation(chunk: str) -> tuple[Expr, Expr, list[Expr]]:
+    """Parse a single 'lhs = rhs' string into evaluated and raw sides."""
+    parts = chunk.split("=")
+    if len(parts) != 2:
+        raise ValueError("Only one '=' sign is allowed in each equation.")
+    lhs = _parse_side(parts[0])
+    rhs = _parse_side(parts[1])
+    raw_sides = [_parse_side(parts[0], evaluate=False), _parse_side(parts[1], evaluate=False)]
+    return lhs, rhs, raw_sides
+
+
 def parse_math_input(raw_input: str) -> ParsedProblem:
-    """Parse a typed equation (with '=') or expression (without '=')."""
+    """Parse an expression, single equation, or comma-separated system of equations."""
     text = raw_input.strip()
     if not text:
         raise ValueError("Please enter a mathematical expression or equation.")
 
-    if "=" in text:
-        parts = text.split("=")
-        if len(parts) != 2:
-            raise ValueError("Only one '=' sign is allowed in an equation.")
-        lhs = _parse_side(parts[0])
-        rhs = _parse_side(parts[1])
-        raw_exprs = [_parse_side(parts[0], evaluate=False), _parse_side(parts[1], evaluate=False)]
+    chunks = _split_top_level(text)
+    if len(chunks) > 1:
+        equations: list[tuple[Expr, Expr]] = []
+        raw_exprs: list[Expr] = []
+        all_exprs: list[Expr] = []
+        for chunk in chunks:
+            if "=" not in chunk:
+                raise ValueError(
+                    "When entering multiple parts separated by ',', each part must be an equation with '='."
+                )
+            lhs_side, rhs_side, raw_sides = _parse_equation(chunk)
+            equations.append((lhs_side, rhs_side))
+            raw_exprs.extend(raw_sides)
+            all_exprs.extend([lhs_side, rhs_side])
+        lhs, rhs = equations[0]
+        has_equals = True
+    elif "=" in text:
+        lhs, rhs, raw_exprs = _parse_equation(text)
+        equations = [(lhs, rhs)]
         has_equals = True
         all_exprs = [lhs, rhs]
     else:
         lhs = _parse_side(text)
         rhs = None
+        equations = []
         raw_exprs = [_parse_side(text, evaluate=False)]
         has_equals = False
         all_exprs = [lhs]
@@ -86,6 +132,7 @@ def parse_math_input(raw_input: str) -> ParsedProblem:
         raw_input=raw_input,
         lhs=lhs,
         rhs=rhs,
+        equations=equations,
         variables=symbols,
         has_equals=has_equals,
         has_power=has_power,

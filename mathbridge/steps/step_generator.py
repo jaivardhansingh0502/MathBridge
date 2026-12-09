@@ -135,12 +135,46 @@ def _expression_steps(
     return StepExplanation(method=method, steps=steps)
 
 
+def _system_steps(
+    problem: ParsedProblem,
+    classification: ProblemClassification,
+    result: SolveResult,
+) -> StepExplanation:
+    """Generate steps for a system of simultaneous equations."""
+    steps = [
+        f"Equation {idx}: {lhs} = {rhs}"
+        for idx, (lhs, rhs) in enumerate(problem.equations, start=1)
+    ]
+    vars_text = ", ".join(str(v) for v in problem.variables)
+    steps.append(f"Identify variables to solve for: {vars_text}")
+
+    if classification.label == "Linear System of Equations":
+        method = "Simultaneous Linear System (Elimination / Substitution)"
+        steps.append("Solve the linear equations simultaneously using substitution or elimination.")
+    else:
+        method = "Simultaneous Nonlinear System (Substitution)"
+        steps.append(
+            "Use substitution between equations to reduce to a single-variable equation, then solve."
+        )
+
+    if not result.answer:
+        steps.append("No solution satisfies all equations simultaneously.")
+    else:
+        for idx, sol in enumerate(result.answer, start=1):
+            pair = ", ".join(f"{var} = {val}" for var, val in sol.items())
+            steps.append(f"Solution {idx}: {pair}")
+    return StepExplanation(method=method, steps=steps)
+
+
 def generate_steps(
     problem: ParsedProblem,
     classification: ProblemClassification,
     result: SolveResult,
 ) -> StepExplanation:
     """Build step-by-step explanations for a solved problem without inventing unsupported steps."""
+    if result.category == "system":
+        return _system_steps(problem, classification, result)
+
     if result.category == "equation":
         return _equation_steps(problem, result)
 
