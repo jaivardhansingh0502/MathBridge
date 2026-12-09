@@ -353,12 +353,53 @@ def _pick_ibp_parts(expr, var):
     return u, dv
 
 
+SPECIAL_INTEGRAL_FUNCTIONS = {
+    "erf": "Error Function erf",
+    "erfc": "Complementary Error Function erfc",
+    "erfi": "Imaginary Error Function erfi",
+    "Si": "Sine Integral Si",
+    "Ci": "Cosine Integral Ci",
+    "Shi": "Hyperbolic Sine Integral Shi",
+    "Chi": "Hyperbolic Cosine Integral Chi",
+    "Ei": "Exponential Integral Ei",
+    "li": "Logarithmic Integral li",
+    "fresnels": "Fresnel Sine Integral S",
+    "fresnelc": "Fresnel Cosine Integral C",
+    "gamma": "Gamma Function",
+    "lowergamma": "Lower Incomplete Gamma Function",
+    "uppergamma": "Upper Incomplete Gamma Function",
+    "polylog": "Polylogarithm Li",
+}
+
+
+def _find_special_functions(expr) -> list[str]:
+    """Return readable names for any non-elementary special functions in an antiderivative."""
+    found: list[str] = []
+    for atom in expr.atoms(Function):
+        name = atom.func.__name__
+        if name in SPECIAL_INTEGRAL_FUNCTIONS and SPECIAL_INTEGRAL_FUNCTIONS[name] not in found:
+            found.append(SPECIAL_INTEGRAL_FUNCTIONS[name])
+    return found
+
+
 def _indefinite_steps(expr, var, antideriv, has_closed_form: bool) -> StepExplanation:
     """Build step-by-step explanation for an indefinite integral."""
     steps = [f"Set up indefinite integral: ∫ ({format_math(expr)}) d{var}"]
     if not has_closed_form or antideriv is None:
         steps.append("No elementary closed-form antiderivative exists for this integrand.")
         return StepExplanation(method="Non-Elementary Integral", steps=steps)
+
+    special_funcs = _find_special_functions(antideriv)
+    if special_funcs:
+        steps.append(
+            "This integrand has no elementary closed-form antiderivative; "
+            f"it is expressed using: {', '.join(special_funcs)}."
+        )
+        steps.append(f"Result: {format_math(antideriv)} + C")
+        return StepExplanation(
+            method="Special Function Integral (Non-Elementary)",
+            steps=steps,
+        )
 
     if not expr.has(var):
         steps.append(f"Integrate constant {format_math(expr)} wrt {var}: {format_math(antideriv)} + C")

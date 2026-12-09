@@ -94,6 +94,14 @@ def test_non_elementary_integral_handled_safely() -> None:
     assert ok is False
 
 
+def test_special_function_integral_erf_explained_honestly() -> None:
+    output = solve_text("integrate e^(-x^2)")
+    assert "Special Function Integral (Non-Elementary)" in output
+    assert "Error Function erf" in output
+    assert "√π" in output
+    assert "Verified : True" in output
+
+
 def test_integral_validation_errors() -> None:
     with pytest.raises(ValueError, match="not an '=' equation"):
         parse_math_input("integrate x^2 = 4")

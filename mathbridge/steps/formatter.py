@@ -12,6 +12,9 @@ class MathUnicodePrinter(StrPrinter):
     def _print_ImaginaryUnit(self, expr) -> str:
         return "i"
 
+    def _print_Pi(self, expr) -> str:
+        return "π"
+
     def _print_Pow(self, expr: Pow, rational: bool = False) -> str:
         if expr.exp == Rational(1, 2):
             inner = self._print(expr.base)
