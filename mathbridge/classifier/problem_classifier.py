@@ -50,6 +50,25 @@ def _detect_square(problem: ParsedProblem) -> bool:
     return False
 
 
+def _equation_label(problem: ParsedProblem, has_square: bool) -> str:
+    """Return a degree-accurate label for a single equation."""
+    if len(problem.variables) == 1:
+        var = problem.variables[0]
+        try:
+            deg = Poly(problem.lhs - problem.rhs, var).degree()
+        except Exception:
+            deg = -1
+        if deg == 1:
+            return "Linear Equation"
+        if deg == 2:
+            return "Quadratic Equation"
+        if deg == 3:
+            return "Cubic Equation"
+        if deg >= 4:
+            return f"Degree-{deg} Polynomial Equation"
+    return "Quadratic Equation" if has_square else "Equation"
+
+
 def classify_problem(problem: ParsedProblem) -> ProblemClassification:
     """Determine what kind of math problem the user entered."""
     has_square = _detect_square(problem)
@@ -68,10 +87,9 @@ def classify_problem(problem: ParsedProblem) -> ProblemClassification:
 
     if problem.has_equals:
         if problem.variables:
-            label = "Quadratic Equation" if has_square else "Equation"
             return ProblemClassification(
                 category="equation",
-                label=label,
+                label=_equation_label(problem, has_square),
                 has_square=has_square,
             )
         return ProblemClassification(

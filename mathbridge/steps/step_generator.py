@@ -7,6 +7,7 @@ from sympy import Mul, Poly, Pow, simplify
 from mathbridge.classifier.problem_classifier import ProblemClassification
 from mathbridge.parser.expression_parser import ParsedProblem
 from mathbridge.solver.basic_solver import SolveResult
+from mathbridge.steps.formatter import format_math
 
 
 @dataclass(frozen=True)
@@ -25,15 +26,15 @@ def _linear_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanatio
     a, b = poly.all_coeffs()
 
     steps = [
-        f"Start with the equation: {problem.lhs} = {problem.rhs}",
-        f"Move all terms to one side: {diff_expr} = 0",
+        f"Start with the equation: {format_math(problem.lhs)} = {format_math(problem.rhs)}",
+        f"Move all terms to one side: {format_math(diff_expr)} = 0",
     ]
     if b != 0:
-        steps.append(f"Isolate the {var} term: {a * var} = {-b}")
+        steps.append(f"Isolate the {var} term: {format_math(a * var)} = {format_math(-b)}")
     if a != 1:
-        steps.append(f"Divide both sides by {a}: {var} = {result.answer[0]}")
+        steps.append(f"Divide both sides by {format_math(a)}: {var} = {format_math(result.answer[0])}")
     else:
-        steps.append(f"Solution: {var} = {result.answer[0]}")
+        steps.append(f"Solution: {var} = {format_math(result.answer[0])}")
     return StepExplanation(method="Linear Equation Isolation", steps=steps)
 
 
@@ -46,8 +47,8 @@ def _quadratic_steps(problem: ParsedProblem, result: SolveResult) -> StepExplana
     factored = result.extra["factored"]
 
     steps = [
-        f"Start with the equation: {problem.lhs} = {problem.rhs}",
-        f"Write in standard form (a{var}^2 + b{var} + c = 0): {diff_expr} = 0  (a={a}, b={b}, c={c})",
+        f"Start with the equation: {format_math(problem.lhs)} = {format_math(problem.rhs)}",
+        f"Write in standard form (a{var}² + b{var} + c = 0): {format_math(diff_expr)} = 0  (a={a}, b={b}, c={c})",
     ]
 
     # Check whether factoring produced genuine linear factors (not an unfactored quadratic).
@@ -62,16 +63,16 @@ def _quadratic_steps(problem: ParsedProblem, result: SolveResult) -> StepExplana
     )
 
     if is_factored:
-        steps.append(f"Factor the quadratic expression: {factored} = 0")
+        steps.append(f"Factor the quadratic expression: {format_math(factored)} = 0")
         steps.append("Set each factor equal to 0 and solve for " + str(var))
         method = "Quadratic Factoring"
     else:
         discriminant = simplify(b**2 - 4 * a * c)
-        steps.append(f"Apply the quadratic formula: {var} = (-b +/- sqrt(b^2 - 4ac)) / (2a)")
-        steps.append(f"Compute the discriminant: b^2 - 4ac = {discriminant}")
+        steps.append(f"Apply the quadratic formula: {var} = (-b ± √(b² - 4ac)) / (2a)")
+        steps.append(f"Compute the discriminant: b² - 4ac = {format_math(discriminant)}")
         method = "Quadratic Formula"
 
-    roots_text = ", ".join(str(r) for r in result.answer)
+    roots_text = ", ".join(format_math(r) for r in result.answer)
     steps.append(f"Roots: {var} = {roots_text}")
     return StepExplanation(method=method, steps=steps)
 
@@ -82,7 +83,7 @@ def _equation_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanat
         return StepExplanation(
             method="Direct Symbolic Solve",
             steps=[
-                f"Start with the equation: {problem.lhs} = {problem.rhs}",
+                f"Start with the equation: {format_math(problem.lhs)} = {format_math(problem.rhs)}",
                 "Step-by-step breakdown is not yet implemented for multi-variable equations.",
             ],
         )
@@ -102,7 +103,7 @@ def _equation_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanat
     return StepExplanation(
         method="Direct Symbolic Solve",
         steps=[
-            f"Start with the equation: {problem.lhs} = {problem.rhs}",
+            f"Start with the equation: {format_math(problem.lhs)} = {format_math(problem.rhs)}",
             "Solved symbolically using SymPy (detailed steps for this equation type are not yet implemented).",
         ],
     )
@@ -122,7 +123,7 @@ def _expression_steps(
             "Recognized a squared/polynomial expression — expand powers and combine like terms."
         )
         if expanded != problem.lhs:
-            steps.append(f"Expanded form: {expanded}")
+            steps.append(f"Expanded form: {format_math(expanded)}")
         method = "Square Expansion & Simplification"
     elif classification.has_square:
         steps.append("Evaluate the squared terms first, then combine remaining arithmetic.")
@@ -131,7 +132,7 @@ def _expression_steps(
         steps.append("Simplify the expression by combining terms.")
         method = "Expression Simplification"
 
-    steps.append(f"Final simplified value: {result.answer}")
+    steps.append(f"Final simplified value: {format_math(result.answer)}")
     return StepExplanation(method=method, steps=steps)
 
 
@@ -142,7 +143,7 @@ def _system_steps(
 ) -> StepExplanation:
     """Generate steps for a system of simultaneous equations."""
     steps = [
-        f"Equation {idx}: {lhs} = {rhs}"
+        f"Equation {idx}: {format_math(lhs)} = {format_math(rhs)}"
         for idx, (lhs, rhs) in enumerate(problem.equations, start=1)
     ]
     vars_text = ", ".join(str(v) for v in problem.variables)
@@ -161,7 +162,7 @@ def _system_steps(
         steps.append("No solution satisfies all equations simultaneously.")
     else:
         for idx, sol in enumerate(result.answer, start=1):
-            pair = ", ".join(f"{var} = {val}" for var, val in sol.items())
+            pair = ", ".join(f"{var} = {format_math(val)}" for var, val in sol.items())
             steps.append(f"Solution {idx}: {pair}")
     return StepExplanation(method=method, steps=steps)
 

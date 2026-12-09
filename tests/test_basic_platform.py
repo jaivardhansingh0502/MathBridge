@@ -23,7 +23,7 @@ def test_numeric_squares_expression() -> None:
 def test_algebraic_square_expansion() -> None:
     output = solve_text("(x + 2)^2")
     assert "Square / Power Expression" in output
-    assert "x**2 + 4*x + 4" in output
+    assert "x² + 4x + 4" in output
     assert "Verified : True" in output
 
 

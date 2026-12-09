@@ -1,10 +1,27 @@
 """Application entry point for MathBridge AI (Terminal Platform v0.1)."""
 
+import sys
+
+from sympy import Mul, Pow, simplify
+
 from mathbridge.classifier.problem_classifier import classify_problem
 from mathbridge.parser.expression_parser import parse_math_input
 from mathbridge.solver.basic_solver import solve_basic_problem
+from mathbridge.steps.formatter import format_approx, format_math
 from mathbridge.steps.step_generator import generate_steps
 from mathbridge.verification.verifier import verify_solution
+
+
+def _format_root_line(prefix: str, var, root) -> list[str]:
+    """Format one root with clean √/∛ symbols and an optional decimal approximation."""
+    exact = format_math(root)
+    approx = format_approx(root)
+    out = [f"{prefix} {var} = {exact}"]
+    if approx and len(exact) > 25:
+        out.append(f"           ({approx})")
+    elif approx:
+        out[0] = f"{prefix} {var} = {exact}  ({approx})"
+    return out
 
 
 def solve_text(user_input: str) -> str:
@@ -28,23 +45,38 @@ def solve_text(user_input: str) -> str:
             lines.append("Answer   : No solution")
         else:
             for idx, sol in enumerate(result.answer, start=1):
-                pair = ", ".join(f"{var} = {val}" for var, val in sol.items())
+                pair = ",  ".join(
+                    f"{var} = {format_math(val)}"
+                    + (f" ({format_approx(val)})" if format_approx(val) else "")
+                    for var, val in sol.items()
+                )
                 label = "Answer   :" if len(result.answer) == 1 else f"Answer {idx} :"
                 lines.append(f"{label} {pair}")
     elif result.category == "equation":
         var = result.extra["variable"]
-        roots_text = ", ".join(str(r) for r in result.answer) if result.answer else "No solution"
-        lines.append(f"Factored : {result.extra['factored']} = 0")
-        lines.append(f"Answer   : {var} = {roots_text}")
+        factored = result.extra["factored"]
+        unfactored = simplify(problem.lhs - problem.rhs)
+        if factored != unfactored and isinstance(factored, (Mul, Pow)):
+            lines.append(f"Factored : {format_math(factored)} = 0")
+
+        if not result.answer:
+            lines.append("Answer   : No solution")
+        elif len(result.answer) == 1:
+            lines.extend(_format_root_line("Answer   :", var, result.answer[0]))
+        else:
+            lines.append("Answers  :")
+            for idx, root in enumerate(result.answer, start=1):
+                lines.extend(_format_root_line(f"  {idx}.", var, root))
     elif result.category == "equality_check":
         lines.append(
-            f"Check    : {result.extra['lhs_simplified']} == {result.extra['rhs_simplified']}"
+            f"Check    : {format_math(result.extra['lhs_simplified'])} == "
+            f"{format_math(result.extra['rhs_simplified'])}"
         )
         lines.append(f"Answer   : {result.answer}")
     else:
-        lines.append(f"Answer   : {result.answer}")
+        lines.append(f"Answer   : {format_math(result.answer)}")
         if result.extra["expanded"] != result.answer:
-            lines.append(f"Expanded : {result.extra['expanded']}")
+            lines.append(f"Expanded : {format_math(result.extra['expanded'])}")
 
     lines.append(f"Verified : {verified}")
     return "\n".join(lines)
@@ -52,6 +84,9 @@ def solve_text(user_input: str) -> str:
 
 def main() -> None:
     """Start the interactive terminal loop."""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
     print("MathBridge AI — Terminal Math Platform (type 'exit' to quit)")
     print(
         "Examples: 3^2 + 4^2  |  (x + 2)^2  |  x^2 + 5x + 6 = 0  |  xy = 6, x + y = 5\n"

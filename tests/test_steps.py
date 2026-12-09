@@ -38,7 +38,7 @@ def test_square_expression_steps() -> None:
     output = solve_text("(x + 2)^2")
     assert "Method   : Square Expansion & Simplification" in output
     assert "Steps    :" in output
-    assert "x**2 + 4*x + 4" in output
+    assert "x² + 4x + 4" in output
 
 
 def test_higher_degree_does_not_invent_steps() -> None:
