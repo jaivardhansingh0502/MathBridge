@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from sympy import Add, Function, Mul, Poly, Pow, cos, diff, exp, integrate, log, simplify, sin, tan
+from sympy import Add, Function, Mul, Poly, Pow, cos, cot, csc, diff, exp, integrate, log, sec, simplify, sin, tan
 
 from mathbridge.classifier.problem_classifier import ProblemClassification
 from mathbridge.parser.expression_parser import ParsedProblem
@@ -441,7 +441,7 @@ def _indefinite_steps(expr, var, antideriv, has_closed_form: bool) -> StepExplan
         steps.append(f"Result: {format_math(antideriv)} + C")
         return StepExplanation(method="Integration by Parts", steps=steps)
 
-    if expr.has(sin, cos, tan):
+    if expr.has(sin, cos, tan, sec, csc, cot):
         steps.append(f"Apply standard trigonometric integration identity wrt {var}.")
         steps.append(f"Result: {format_math(antideriv)} + C")
         return StepExplanation(method="Trigonometric Integration", steps=steps)

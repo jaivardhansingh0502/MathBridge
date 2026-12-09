@@ -102,6 +102,22 @@ def test_special_function_integral_erf_explained_honestly() -> None:
     assert "Verified : True" in output
 
 
+def test_function_power_notation_like_sec2_x() -> None:
+    from sympy import tan
+
+    x = Symbol("x")
+    _, _, res1, _, ok1 = _solve_integral("integrate sec^2(x)")
+    assert simplify(res1.answer - tan(x)) == 0
+    assert ok1 is True
+
+    _, _, res2, _, ok2 = _solve_integral("integrate sin^2(x) + cos^2(x)")
+    assert simplify(res2.answer - x) == 0
+    assert ok2 is True
+
+    poly = parse_math_input("x^2(x + 1)")
+    assert simplify(poly.lhs - (x**3 + x**2)) == 0
+
+
 def test_integral_validation_errors() -> None:
     with pytest.raises(ValueError, match="not an '=' equation"):
         parse_math_input("integrate x^2 = 4")

@@ -48,9 +48,42 @@ class ParsedProblem:
     limits: Optional[tuple[Expr, Expr]] = None
 
 
+_POWER_FUNCTIONS = (
+    "arcsin|arccos|arctan|cosec|sinh|cosh|tanh|"
+    "asin|acos|atan|sin|cos|tan|sec|csc|cot|ln|log"
+)
+_FUNC_POWER_RE = re.compile(
+    rf"\b({_POWER_FUNCTIONS})\s*(?:\^|\*\*)\s*(-?\d+|\([^)]+\))\s*\("
+)
+
+
+def _rewrite_function_powers(text: str) -> str:
+    """Rewrite notation like sec^2(x) or sin^2(2x+1) into (sec(x))^(2)."""
+    while True:
+        match = _FUNC_POWER_RE.search(text)
+        if not match:
+            return text
+        func_name, exp_text = match.group(1), match.group(2)
+        arg_start = match.end()
+        depth = 1
+        idx = arg_start
+        while idx < len(text) and depth > 0:
+            if text[idx] == "(":
+                depth += 1
+            elif text[idx] == ")":
+                depth -= 1
+            idx += 1
+        if depth != 0:
+            return text
+        arg_body = text[arg_start : idx - 1]
+        exp_clean = exp_text[1:-1] if exp_text.startswith("(") and exp_text.endswith(")") else exp_text
+        replacement = f"({func_name}({arg_body}))^({exp_clean})"
+        text = text[: match.start()] + replacement + text[idx:]
+
+
 def _parse_side(text: str, evaluate: bool = True) -> Expr:
     """Parse one side of a math expression or equation into a SymPy Expr."""
-    cleaned = text.strip()
+    cleaned = _rewrite_function_powers(text.strip())
     if not cleaned:
         raise ValueError("Expression side cannot be empty.")
     try:
