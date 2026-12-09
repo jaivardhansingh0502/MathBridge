@@ -252,12 +252,56 @@ def _derivative_steps(problem: ParsedProblem, result: SolveResult) -> StepExplan
     return StepExplanation(method="Power Rule", steps=steps)
 
 
+def _partial_derivative_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanation:
+    """Generate steps for single, all-variable, or mixed partial differentiation."""
+    expr = problem.lhs
+    mode = result.extra["mode"]
+
+    if mode == "mixed":
+        wrt_vars = result.extra["wrt_vars"]
+        order_str = ", ".join(str(v) for v in wrt_vars)
+        steps = [f"Compute higher-order / mixed partial derivative of {format_math(expr)} wrt ({order_str})"]
+        current = expr
+        for idx, var in enumerate(wrt_vars, start=1):
+            others = [str(v) for v in problem.variables if v != var]
+            const_note = f" (treat {', '.join(others)} as constant)" if others else ""
+            current = simplify(diff(current, var))
+            steps.append(f"Step {idx}: ∂/∂{var}{const_note} → {format_math(current)}")
+        return StepExplanation(method="Sequential Partial Differentiation", steps=steps)
+
+    if mode == "all":
+        steps = [f"Function: f = {format_math(expr)}"]
+        for var, partial_ans in result.answer.items():
+            others = [str(v) for v in problem.variables if v != var]
+            steps.append(
+                f"Hold {', '.join(others)} constant and differentiate wrt {var}: ∂f/∂{var} = {format_math(partial_ans)}"
+            )
+        return StepExplanation(method="First-Order Partial Derivatives (Gradient)", steps=steps)
+
+    var = result.extra["variable"]
+    constants = result.extra["constants"]
+    base_explanation = _derivative_steps(problem, result)
+    steps = list(base_explanation.steps)
+    if constants:
+        const_list = ", ".join(str(c) for c in constants)
+        steps[0] = f"Partial derivative ∂/∂{var}[{format_math(expr)}] — treat {const_list} as constant."
+    else:
+        steps[0] = f"Partial derivative ∂/∂{var}[{format_math(expr)}]."
+    return StepExplanation(
+        method=f"Partial Differentiation ({base_explanation.method})",
+        steps=steps,
+    )
+
+
 def generate_steps(
     problem: ParsedProblem,
     classification: ProblemClassification,
     result: SolveResult,
 ) -> StepExplanation:
     """Build step-by-step explanations for a solved problem without inventing unsupported steps."""
+    if result.category == "partial_derivative":
+        return _partial_derivative_steps(problem, result)
+
     if result.category == "derivative":
         return _derivative_steps(problem, result)
 

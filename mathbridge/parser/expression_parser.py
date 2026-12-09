@@ -35,6 +35,7 @@ class ParsedProblem:
     has_square: bool
     operation: str = "auto"
     target_var: Optional[Symbol] = None
+    wrt_vars: tuple[Symbol, ...] = ()
 
 
 def _parse_side(text: str, evaluate: bool = True) -> Expr:
@@ -95,11 +96,41 @@ def _parse_equation(chunk: str) -> tuple[Expr, Expr, list[Expr]]:
     return lhs, rhs, raw_sides
 
 
-def _extract_command(text: str) -> tuple[str, str, Optional[Symbol]]:
-    """Detect calculus prefixes like 'diff ...' or 'd/dx ...' and optional 'wrt <var>'."""
+def _parse_wrt_clause(body: str) -> tuple[str, tuple[Symbol, ...]]:
+    """Split optional trailing 'wrt x' or 'wrt x, y' from a calculus expression."""
+    wrt_match = re.match(
+        r"^(.+?)\s+(?:wrt|with\s+respect\s+to)\s+([a-zA-Z](?:\s*,\s*[a-zA-Z])*)$",
+        body,
+        flags=re.IGNORECASE,
+    )
+    if not wrt_match:
+        return body, ()
+    vars_list = tuple(Symbol(v.strip()) for v in wrt_match.group(2).split(","))
+    return wrt_match.group(1).strip(), vars_list
+
+
+def _extract_command(text: str) -> tuple[str, str, tuple[Symbol, ...]]:
+    """Detect calculus prefixes like 'diff ...', 'd/dx ...', 'partial ...', or 'del/del x ...'."""
+    partial_frac = re.match(
+        r"^(?:∂\s*/\s*∂|del\s*/\s*del)\s*([a-zA-Z])\s+(.+)$",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if partial_frac:
+        return "partial", partial_frac.group(2).strip(), (Symbol(partial_frac.group(1)),)
+
+    partial_prefix = re.match(
+        r"^(?:partial\s+differentiation\s+of|partial\s+derivative\s+of|partial\s+diff|partial)\s+(.+)$",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if partial_prefix:
+        expr_body, wrt_vars = _parse_wrt_clause(partial_prefix.group(1).strip())
+        return "partial", expr_body, wrt_vars
+
     d_prefix = re.match(r"^d\s*/\s*d([a-zA-Z])\s+(.+)$", text, flags=re.IGNORECASE)
     if d_prefix:
-        return "diff", d_prefix.group(2).strip(), Symbol(d_prefix.group(1))
+        return "diff", d_prefix.group(2).strip(), (Symbol(d_prefix.group(1)),)
 
     diff_prefix = re.match(
         r"^(?:differentiate|derivative\s+of|derivative|diff)\s+(.+)$",
@@ -107,25 +138,23 @@ def _extract_command(text: str) -> tuple[str, str, Optional[Symbol]]:
         flags=re.IGNORECASE,
     )
     if diff_prefix:
-        body = diff_prefix.group(1).strip()
-        wrt_match = re.match(r"^(.+?)\s+(?:wrt|with\s+respect\s+to)\s+([a-zA-Z])$", body, flags=re.IGNORECASE)
-        if wrt_match:
-            return "diff", wrt_match.group(1).strip(), Symbol(wrt_match.group(2))
-        return "diff", body, None
+        expr_body, wrt_vars = _parse_wrt_clause(diff_prefix.group(1).strip())
+        return "diff", expr_body, wrt_vars
 
-    return "auto", text, None
+    return "auto", text, ()
 
 
 def parse_math_input(raw_input: str) -> ParsedProblem:
-    """Parse an expression, differentiation command, single equation, or system."""
+    """Parse an expression, differentiation/partial command, single equation, or system."""
     text = raw_input.strip()
     if not text:
         raise ValueError("Please enter a mathematical expression or equation.")
 
-    operation, body, target_var = _extract_command(text)
-    if operation == "diff":
+    operation, body, wrt_vars = _extract_command(text)
+    if operation in {"diff", "partial"}:
         if "=" in body:
-            raise ValueError("Differentiation expects an expression, not an '=' equation.")
+            label = "Partial differentiation" if operation == "partial" else "Differentiation"
+            raise ValueError(f"{label} expects an expression, not an '=' equation.")
         lhs = _parse_side(body)
         raw_expr = _parse_side(body, evaluate=False)
         symbols = sorted(lhs.free_symbols, key=lambda sym: sym.name)
@@ -138,8 +167,9 @@ def parse_math_input(raw_input: str) -> ParsedProblem:
             has_equals=False,
             has_power=raw_expr.has(Pow),
             has_square=_contains_square(raw_expr),
-            operation="diff",
-            target_var=target_var,
+            operation=operation,
+            target_var=wrt_vars[0] if len(wrt_vars) == 1 else None,
+            wrt_vars=wrt_vars,
         )
 
     chunks = _split_top_level(text)

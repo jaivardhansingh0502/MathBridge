@@ -24,6 +24,35 @@ def solve_basic_problem(
     classification: ProblemClassification,
 ) -> SolveResult:
     """Solve a derivative, system of equations, equation, equality check, or expression."""
+    if classification.category == "partial_derivative":
+        if len(problem.wrt_vars) > 1:
+            answer = simplify(diff(problem.lhs, *problem.wrt_vars))
+            return SolveResult(
+                category="partial_derivative",
+                label=classification.label,
+                answer=answer,
+                extra={"mode": "mixed", "wrt_vars": problem.wrt_vars},
+            )
+        if problem.target_var is not None or len(problem.variables) <= 1:
+            target = problem.target_var or (
+                problem.variables[0] if problem.variables else Symbol("x")
+            )
+            answer = simplify(diff(problem.lhs, target))
+            constants = [v for v in problem.variables if v != target]
+            return SolveResult(
+                category="partial_derivative",
+                label=classification.label,
+                answer=answer,
+                extra={"mode": "single", "variable": target, "constants": constants},
+            )
+        partials = {var: simplify(diff(problem.lhs, var)) for var in problem.variables}
+        return SolveResult(
+            category="partial_derivative",
+            label=classification.label,
+            answer=partials,
+            extra={"mode": "all", "variables": problem.variables},
+        )
+
     if classification.category == "derivative":
         target = problem.target_var or (
             problem.variables[0] if problem.variables else Symbol("x")

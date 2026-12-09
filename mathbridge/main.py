@@ -40,7 +40,24 @@ def solve_text(user_input: str) -> str:
     for index, step in enumerate(explanation.steps, start=1):
         lines.append(f"  {index}. {step}")
 
-    if result.category == "derivative":
+    if result.category == "partial_derivative":
+        mode = result.extra["mode"]
+        if mode == "single":
+            var = result.extra["variable"]
+            lines.append(
+                f"Answer   : ∂/∂{var}[{format_math(problem.lhs)}] = {format_math(result.answer)}"
+            )
+        elif mode == "mixed":
+            denom = "".join(f"∂{v}" for v in reversed(result.extra["wrt_vars"]))
+            order = len(result.extra["wrt_vars"])
+            lines.append(
+                f"Answer   : ∂^{order}/({denom})[{format_math(problem.lhs)}] = {format_math(result.answer)}"
+            )
+        else:
+            lines.append("Answers  :")
+            for idx, (var, val) in enumerate(result.answer.items(), start=1):
+                lines.append(f"  {idx}. ∂f/∂{var} = {format_math(val)}")
+    elif result.category == "derivative":
         var = result.extra["variable"]
         lines.append(f"Answer   : d/d{var}[{format_math(problem.lhs)}] = {format_math(result.answer)}")
     elif result.category == "system":
@@ -92,7 +109,7 @@ def main() -> None:
 
     print("MathBridge AI — Terminal Math Platform (type 'exit' to quit)")
     print(
-        "Examples: x^2 + 5x + 6 = 0  |  xy = 6, x + y = 5  |  diff x^3 * sin(x)\n"
+        "Examples: x^2 + 5x + 6 = 0  |  xy = 6, x + y = 5  |  diff x^3 * sin(x)  |  partial x^2*y + y^3\n"
     )
 
     while True:

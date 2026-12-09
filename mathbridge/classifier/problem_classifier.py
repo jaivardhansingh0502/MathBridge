@@ -11,7 +11,7 @@ from mathbridge.parser.expression_parser import ParsedProblem
 class ProblemClassification:
     """Detected category and metadata for a parsed problem."""
 
-    category: str  # "derivative" | "system" | "equation" | "equality_check" | "expression"
+    category: str  # "partial_derivative" | "derivative" | "system" | "equation" | "equality_check" | "expression"
     label: str
     has_square: bool
 
@@ -72,6 +72,16 @@ def _equation_label(problem: ParsedProblem, has_square: bool) -> str:
 def classify_problem(problem: ParsedProblem) -> ProblemClassification:
     """Determine what kind of math problem the user entered."""
     has_square = _detect_square(problem)
+
+    if problem.operation == "partial" or (
+        problem.operation == "diff"
+        and (len(problem.variables) > 1 or len(problem.wrt_vars) > 1)
+    ):
+        return ProblemClassification(
+            category="partial_derivative",
+            label="Partial Differentiation",
+            has_square=has_square,
+        )
 
     if problem.operation == "diff":
         return ProblemClassification(
