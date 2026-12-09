@@ -1,13 +1,37 @@
-"""Verify solved answers independently using SymPy substitution."""
+"""Verify solved answers independently using SymPy substitution and finite differences."""
 
-from sympy import simplify
+from sympy import diff, simplify
 
 from mathbridge.parser.expression_parser import ParsedProblem
 from mathbridge.solver.basic_solver import SolveResult
 
 
+def _verify_derivative_numerically(expr, derivative, var) -> bool:
+    """Check derivative numerically via central finite difference at safe points."""
+    h = 1e-6
+    for point in (1.37, 0.73, 2.11):
+        try:
+            f_plus = complex(expr.subs(var, point + h).evalf())
+            f_minus = complex(expr.subs(var, point - h).evalf())
+            approx_slope = (f_plus - f_minus) / (2 * h)
+            expected = complex(derivative.subs(var, point).evalf())
+            if abs(approx_slope - expected) < 1e-4:
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def verify_solution(problem: ParsedProblem, result: SolveResult) -> bool:
     """Check whether the calculated answer satisfies the original problem."""
+    if result.category == "derivative":
+        var = result.extra["variable"]
+        if simplify(diff(problem.lhs, var) - result.answer) != 0:
+            return False
+        if len(problem.variables) <= 1:
+            return _verify_derivative_numerically(problem.lhs, result.answer, var)
+        return True
+
     if result.category == "system":
         if not result.answer:
             return False

@@ -1,9 +1,10 @@
 """Parse typed mathematical expressions and equations into SymPy objects."""
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
-from sympy import Expr, Pow, Symbol
+from sympy import E, Expr, Pow, Symbol
 from sympy.parsing.sympy_parser import (
     convert_xor,
     implicit_multiplication_application,
@@ -17,6 +18,7 @@ TRANSFORMATIONS = standard_transformations + (
     implicit_multiplication_application,
     convert_xor,
 )
+LOCAL_DICT = {"e": E}
 
 
 @dataclass(frozen=True)
@@ -31,6 +33,8 @@ class ParsedProblem:
     has_equals: bool
     has_power: bool
     has_square: bool
+    operation: str = "auto"
+    target_var: Optional[Symbol] = None
 
 
 def _parse_side(text: str, evaluate: bool = True) -> Expr:
@@ -39,7 +43,12 @@ def _parse_side(text: str, evaluate: bool = True) -> Expr:
     if not cleaned:
         raise ValueError("Expression side cannot be empty.")
     try:
-        expr = parse_expr(cleaned, transformations=TRANSFORMATIONS, evaluate=evaluate)
+        expr = parse_expr(
+            cleaned,
+            local_dict=LOCAL_DICT,
+            transformations=TRANSFORMATIONS,
+            evaluate=evaluate,
+        )
     except Exception as exc:
         raise ValueError(f"Could not understand math syntax: '{cleaned}'") from exc
 
@@ -86,11 +95,52 @@ def _parse_equation(chunk: str) -> tuple[Expr, Expr, list[Expr]]:
     return lhs, rhs, raw_sides
 
 
+def _extract_command(text: str) -> tuple[str, str, Optional[Symbol]]:
+    """Detect calculus prefixes like 'diff ...' or 'd/dx ...' and optional 'wrt <var>'."""
+    d_prefix = re.match(r"^d\s*/\s*d([a-zA-Z])\s+(.+)$", text, flags=re.IGNORECASE)
+    if d_prefix:
+        return "diff", d_prefix.group(2).strip(), Symbol(d_prefix.group(1))
+
+    diff_prefix = re.match(
+        r"^(?:differentiate|derivative\s+of|derivative|diff)\s+(.+)$",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if diff_prefix:
+        body = diff_prefix.group(1).strip()
+        wrt_match = re.match(r"^(.+?)\s+(?:wrt|with\s+respect\s+to)\s+([a-zA-Z])$", body, flags=re.IGNORECASE)
+        if wrt_match:
+            return "diff", wrt_match.group(1).strip(), Symbol(wrt_match.group(2))
+        return "diff", body, None
+
+    return "auto", text, None
+
+
 def parse_math_input(raw_input: str) -> ParsedProblem:
-    """Parse an expression, single equation, or comma-separated system of equations."""
+    """Parse an expression, differentiation command, single equation, or system."""
     text = raw_input.strip()
     if not text:
         raise ValueError("Please enter a mathematical expression or equation.")
+
+    operation, body, target_var = _extract_command(text)
+    if operation == "diff":
+        if "=" in body:
+            raise ValueError("Differentiation expects an expression, not an '=' equation.")
+        lhs = _parse_side(body)
+        raw_expr = _parse_side(body, evaluate=False)
+        symbols = sorted(lhs.free_symbols, key=lambda sym: sym.name)
+        return ParsedProblem(
+            raw_input=raw_input,
+            lhs=lhs,
+            rhs=None,
+            equations=[],
+            variables=symbols,
+            has_equals=False,
+            has_power=raw_expr.has(Pow),
+            has_square=_contains_square(raw_expr),
+            operation="diff",
+            target_var=target_var,
+        )
 
     chunks = _split_top_level(text)
     if len(chunks) > 1:

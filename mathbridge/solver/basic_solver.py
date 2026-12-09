@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Any
 
-from sympy import Eq, expand, factor, simplify, solve
+from sympy import Eq, Symbol, diff, expand, factor, simplify, solve
 
 from mathbridge.classifier.problem_classifier import ProblemClassification
 from mathbridge.parser.expression_parser import ParsedProblem
@@ -23,7 +23,20 @@ def solve_basic_problem(
     problem: ParsedProblem,
     classification: ProblemClassification,
 ) -> SolveResult:
-    """Solve a system of equations, single equation, equality check, or expression."""
+    """Solve a derivative, system of equations, equation, equality check, or expression."""
+    if classification.category == "derivative":
+        target = problem.target_var or (
+            problem.variables[0] if problem.variables else Symbol("x")
+        )
+        raw_derivative = diff(problem.lhs, target)
+        simplified_derivative = simplify(raw_derivative)
+        return SolveResult(
+            category="derivative",
+            label=classification.label,
+            answer=simplified_derivative,
+            extra={"variable": target, "raw_derivative": raw_derivative},
+        )
+
     if classification.category == "system":
         equations = [Eq(lhs, rhs) for lhs, rhs in problem.equations]
         solutions = solve(equations, problem.variables, dict=True)

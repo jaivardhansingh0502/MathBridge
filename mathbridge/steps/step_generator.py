@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from sympy import Mul, Poly, Pow, simplify
+from sympy import Add, Function, Mul, Poly, Pow, cos, diff, exp, log, simplify, sin, tan
 
 from mathbridge.classifier.problem_classifier import ProblemClassification
 from mathbridge.parser.expression_parser import ParsedProblem
@@ -167,12 +167,90 @@ def _system_steps(
     return StepExplanation(method=method, steps=steps)
 
 
+def _split_product(expr: Mul, var) -> tuple:
+    """Split a Mul expression into (u, v) where both depend on var."""
+    dep_factors = [arg for arg in expr.args if arg.has(var)]
+    const_factors = [arg for arg in expr.args if not arg.has(var)]
+    u = Mul(*const_factors, dep_factors[0])
+    v = Mul(*dep_factors[1:])
+    return u, v
+
+
+def _derivative_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanation:
+    """Generate rule-aware steps for differentiation (Power, Product, Quotient, Chain, Trig)."""
+    expr = problem.lhs
+    var = result.extra["variable"]
+    answer = result.answer
+    steps = [f"Differentiate {format_math(expr)} with respect to {var}: d/d{var}[{format_math(expr)}]"]
+
+    if not expr.has(var):
+        steps.append(f"{format_math(expr)} is constant with respect to {var}, so its derivative is 0.")
+        return StepExplanation(method="Constant Derivative Rule", steps=steps)
+
+    numer, denom = expr.as_numer_denom()
+    if denom != 1 and denom.has(var):
+        du = diff(numer, var)
+        dv = diff(denom, var)
+        steps.append(f"Identify Quotient Rule: u = {format_math(numer)}, v = {format_math(denom)}")
+        steps.append(f"Compute derivatives: u' = {format_math(du)}, v' = {format_math(dv)}")
+        steps.append("Apply d/d" + str(var) + "[u / v] = (u'·v - u·v') / v²")
+        steps.append(f"Simplify: {format_math(answer)}")
+        return StepExplanation(method="Quotient Rule", steps=steps)
+
+    if isinstance(expr, Mul) and sum(1 for a in expr.args if a.has(var)) >= 2:
+        u, v = _split_product(expr, var)
+        du = diff(u, var)
+        dv = diff(v, var)
+        steps.append(f"Identify Product Rule: u = {format_math(u)}, v = {format_math(v)}")
+        steps.append(f"Compute derivatives: u' = {format_math(du)}, v' = {format_math(dv)}")
+        steps.append(
+            f"Apply u'·v + u·v' = ({format_math(du)})·({format_math(v)}) + ({format_math(u)})·({format_math(dv)})"
+        )
+        steps.append(f"Simplify: {format_math(answer)}")
+        return StepExplanation(method="Product Rule", steps=steps)
+
+    if isinstance(expr, Add):
+        steps.append("Apply Sum/Difference Rule: differentiate each term separately.")
+        for term in expr.args:
+            steps.append(f"  d/d{var}[{format_math(term)}] = {format_math(diff(term, var))}")
+        steps.append(f"Combine results: {format_math(answer)}")
+        return StepExplanation(method="Sum & Power / Term-by-Term Rule", steps=steps)
+
+    if isinstance(expr, (sin, cos, tan, exp, log, Function)) and expr.args:
+        inner = expr.args[0]
+        if inner == var:
+            steps.append(f"Apply standard derivative identity for {expr.func.__name__}({var}).")
+            steps.append(f"Result: {format_math(answer)}")
+            method = "Trigonometric Derivative" if expr.func in (sin, cos, tan) else "Standard Function Derivative"
+            return StepExplanation(method=method, steps=steps)
+        du = diff(inner, var)
+        steps.append(f"Apply Chain Rule: let inner u = {format_math(inner)}")
+        steps.append(f"Outer derivative × inner derivative (du/d{var} = {format_math(du)})")
+        steps.append(f"Simplify: {format_math(answer)}")
+        return StepExplanation(method="Chain Rule", steps=steps)
+
+    if isinstance(expr, Pow) and expr.base != var and expr.base.has(var):
+        inner = expr.base
+        du = diff(inner, var)
+        steps.append(f"Apply Chain Rule + Power Rule: let u = {format_math(inner)}")
+        steps.append(f"Differentiate outer power and multiply by du/d{var} = {format_math(du)}")
+        steps.append(f"Simplify: {format_math(answer)}")
+        return StepExplanation(method="Chain Rule + Power Rule", steps=steps)
+
+    steps.append(f"Apply Power Rule: d/d{var}({var}ⁿ) = n·{var}^(n - 1)")
+    steps.append(f"Result: {format_math(answer)}")
+    return StepExplanation(method="Power Rule", steps=steps)
+
+
 def generate_steps(
     problem: ParsedProblem,
     classification: ProblemClassification,
     result: SolveResult,
 ) -> StepExplanation:
     """Build step-by-step explanations for a solved problem without inventing unsupported steps."""
+    if result.category == "derivative":
+        return _derivative_steps(problem, result)
+
     if result.category == "system":
         return _system_steps(problem, classification, result)
 

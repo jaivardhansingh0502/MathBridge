@@ -40,7 +40,10 @@ def solve_text(user_input: str) -> str:
     for index, step in enumerate(explanation.steps, start=1):
         lines.append(f"  {index}. {step}")
 
-    if result.category == "system":
+    if result.category == "derivative":
+        var = result.extra["variable"]
+        lines.append(f"Answer   : d/d{var}[{format_math(problem.lhs)}] = {format_math(result.answer)}")
+    elif result.category == "system":
         if not result.answer:
             lines.append("Answer   : No solution")
         else:
@@ -89,7 +92,7 @@ def main() -> None:
 
     print("MathBridge AI — Terminal Math Platform (type 'exit' to quit)")
     print(
-        "Examples: 3^2 + 4^2  |  (x + 2)^2  |  x^2 + 5x + 6 = 0  |  xy = 6, x + y = 5\n"
+        "Examples: x^2 + 5x + 6 = 0  |  xy = 6, x + y = 5  |  diff x^3 * sin(x)\n"
     )
 
     while True:
