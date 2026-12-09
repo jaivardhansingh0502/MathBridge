@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from sympy import Add, Function, Mul, Poly, Pow, cos, diff, exp, log, simplify, sin, tan
+from sympy import Add, Function, Mul, Poly, Pow, cos, diff, exp, integrate, log, simplify, sin, tan
 
 from mathbridge.classifier.problem_classifier import ProblemClassification
 from mathbridge.parser.expression_parser import ParsedProblem
@@ -293,12 +293,154 @@ def _partial_derivative_steps(problem: ParsedProblem, result: SolveResult) -> St
     )
 
 
+def _detect_u_sub(expr, var):
+    """Detect simple u-substitution patterns like 2x*cos(x^2), x*(x^2+1)^n, or sin(3x)."""
+    if isinstance(expr, (sin, cos, exp)) and expr.args and expr.args[0] != var and expr.args[0].has(var):
+        inner = expr.args[0]
+        du = diff(inner, var)
+        if not du.has(var):
+            return inner, du
+    if isinstance(expr, Pow) and expr.base != var and expr.base.has(var):
+        du = diff(expr.base, var)
+        if not du.has(var):
+            return expr.base, du
+    if isinstance(expr, Mul):
+        for arg in expr.args:
+            inner = None
+            if isinstance(arg, (sin, cos, exp)) and arg.args and arg.args[0] != var:
+                inner = arg.args[0]
+            elif isinstance(arg, Pow) and arg.base != var and arg.base.has(var):
+                inner = arg.base
+            if inner is not None:
+                du = diff(inner, var)
+                rest = simplify(expr / arg)
+                ratio = simplify(rest / du) if du != 0 else None
+                if ratio is not None and not ratio.has(var):
+                    return inner, du
+    return None
+
+
+def _pick_ibp_parts(expr, var):
+    """Select (u, dv) using LIATE priority for Integration by Parts."""
+    if expr.func in (log,) or expr.func.__name__ in {"atan", "asin", "acos"}:
+        return expr, 1
+    if not isinstance(expr, Mul):
+        return None
+    dep = [arg for arg in expr.args if arg.has(var)]
+    const = [arg for arg in expr.args if not arg.has(var)]
+    if len(dep) < 2:
+        return None
+
+    def _liate_rank(term) -> int:
+        if term.has(log):
+            return 0
+        if any(term.has(fn) for fn in ("atan", "asin", "acos")):
+            return 1
+        if term.is_polynomial(var):
+            return 2
+        if term.has(sin, cos, tan):
+            return 3
+        if term.has(exp):
+            return 4
+        return 5
+
+    ranked = sorted(dep, key=_liate_rank)
+    u = ranked[0]
+    dv = Mul(*const, *ranked[1:])
+    # Only treat as IBP when u isn't purely algebraic alongside algebraic (that would simplify).
+    if _liate_rank(u) == 2 and all(_liate_rank(other) == 2 for other in ranked[1:]):
+        return None
+    return u, dv
+
+
+def _indefinite_steps(expr, var, antideriv, has_closed_form: bool) -> StepExplanation:
+    """Build step-by-step explanation for an indefinite integral."""
+    steps = [f"Set up indefinite integral: ∫ ({format_math(expr)}) d{var}"]
+    if not has_closed_form or antideriv is None:
+        steps.append("No elementary closed-form antiderivative exists for this integrand.")
+        return StepExplanation(method="Non-Elementary Integral", steps=steps)
+
+    if not expr.has(var):
+        steps.append(f"Integrate constant {format_math(expr)} wrt {var}: {format_math(antideriv)} + C")
+        return StepExplanation(method="Constant Integration Rule", steps=steps)
+
+    if isinstance(expr, Add):
+        steps.append("Apply Sum/Difference Rule: integrate each term separately.")
+        for term in expr.args:
+            steps.append(f"  ∫ ({format_math(term)}) d{var} = {format_math(integrate(term, var))}")
+        steps.append(f"Combine and add constant of integration: {format_math(antideriv)} + C")
+        return StepExplanation(method="Sum & Power / Term-by-Term Integration", steps=steps)
+
+    u_sub = _detect_u_sub(expr, var)
+    if u_sub is not None:
+        inner, du = u_sub
+        steps.append(f"Apply u-Substitution: let u = {format_math(inner)}  ⇒  du = ({format_math(du)}) d{var}")
+        steps.append(f"Integrate in terms of u and substitute back u = {format_math(inner)}")
+        steps.append(f"Result: {format_math(antideriv)} + C")
+        return StepExplanation(method="u-Substitution", steps=steps)
+
+    ibp = _pick_ibp_parts(expr, var)
+    if ibp is not None:
+        u, dv = ibp
+        du = diff(u, var)
+        v = integrate(dv, var)
+        steps.append(f"Apply Integration by Parts (LIATE): let u = {format_math(u)}, dv = {format_math(dv)} d{var}")
+        steps.append(f"Compute du = ({format_math(du)}) d{var} and v = {format_math(v)}")
+        steps.append("Use ∫ u dv = u·v - ∫ v du")
+        steps.append(f"Result: {format_math(antideriv)} + C")
+        return StepExplanation(method="Integration by Parts", steps=steps)
+
+    if expr.has(sin, cos, tan):
+        steps.append(f"Apply standard trigonometric integration identity wrt {var}.")
+        steps.append(f"Result: {format_math(antideriv)} + C")
+        return StepExplanation(method="Trigonometric Integration", steps=steps)
+
+    steps.append(f"Apply Power / Standard Integration Rule wrt {var}.")
+    steps.append(f"Result: {format_math(antideriv)} + C")
+    return StepExplanation(method="Power & Standard Integration Rule", steps=steps)
+
+
+def _integral_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanation:
+    """Generate steps for indefinite or definite integration."""
+    var = result.extra["variable"]
+    limits = result.extra["limits"]
+    antideriv = result.extra["antiderivative"]
+
+    if limits is None:
+        return _indefinite_steps(
+            problem.lhs,
+            var,
+            antideriv,
+            result.extra["has_closed_form"],
+        )
+
+    lower, upper = limits
+    steps = [f"Set up definite integral from {format_math(lower)} to {format_math(upper)}: ∫[{format_math(lower)}..{format_math(upper)}] ({format_math(problem.lhs)}) d{var}"]
+    if antideriv is not None:
+        indef = _indefinite_steps(problem.lhs, var, antideriv, True)
+        steps.append(f"Find antiderivative F({var}) using {indef.method}: F({var}) = {format_math(antideriv)}")
+        steps.append(f"Apply Fundamental Theorem of Calculus: F({format_math(upper)}) - F({format_math(lower)})")
+        method = f"Definite Integration ({indef.method})"
+    elif result.extra["is_numerical"]:
+        steps.append("No elementary antiderivative found; evaluated numerically via quadrature.")
+        method = "Numerical Definite Integration"
+    else:
+        steps.append("Evaluated definite integral symbolically across the given bounds.")
+        method = "Definite Integration"
+
+    steps.append(f"Result: {format_math(result.answer)}")
+    return StepExplanation(method=method, steps=steps)
+
+
 def generate_steps(
     problem: ParsedProblem,
     classification: ProblemClassification,
     result: SolveResult,
 ) -> StepExplanation:
     """Build step-by-step explanations for a solved problem without inventing unsupported steps."""
+    if result.category == "integral":
+        return _integral_steps(problem, result)
+
     if result.category == "partial_derivative":
         return _partial_derivative_steps(problem, result)
 

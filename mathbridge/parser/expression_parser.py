@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-from sympy import E, Expr, Pow, Symbol, acos, asin, atan
+from sympy import E, Expr, Pow, Symbol, acos, asin, atan, oo, pi
 from sympy.parsing.sympy_parser import (
     convert_xor,
     implicit_multiplication_application,
@@ -18,7 +18,15 @@ TRANSFORMATIONS = standard_transformations + (
     implicit_multiplication_application,
     convert_xor,
 )
-LOCAL_DICT = {"e": E, "arcsin": asin, "arccos": acos, "arctan": atan}
+LOCAL_DICT = {
+    "e": E,
+    "pi": pi,
+    "oo": oo,
+    "inf": oo,
+    "arcsin": asin,
+    "arccos": acos,
+    "arctan": atan,
+}
 
 
 @dataclass(frozen=True)
@@ -36,6 +44,7 @@ class ParsedProblem:
     operation: str = "auto"
     target_var: Optional[Symbol] = None
     wrt_vars: tuple[Symbol, ...] = ()
+    limits: Optional[tuple[Expr, Expr]] = None
 
 
 def _parse_side(text: str, evaluate: bool = True) -> Expr:
@@ -109,15 +118,51 @@ def _parse_wrt_clause(body: str) -> tuple[str, tuple[Symbol, ...]]:
     return wrt_match.group(1).strip(), vars_list
 
 
-def _extract_command(text: str) -> tuple[str, str, tuple[Symbol, ...]]:
-    """Detect calculus prefixes like 'diff ...', 'd/dx ...', 'partial ...', or 'del/del x ...'."""
+def _extract_integral(body: str) -> tuple[str, tuple[Symbol, ...], Optional[tuple[Expr, Expr]]]:
+    """Parse optional bounds ('from a to b'), 'wrt var', and trailing 'dx' for integrals."""
+    expr_body, wrt_vars = _parse_wrt_clause(body)
+    bounds: Optional[tuple[Expr, Expr]] = None
+
+    bounds_match = re.match(
+        r"^(.+?)\s+from\s+(.+?)\s+to\s+(.+)$",
+        expr_body,
+        flags=re.IGNORECASE,
+    )
+    if bounds_match:
+        expr_body = bounds_match.group(1).strip()
+        lower = _parse_side(bounds_match.group(2).strip())
+        upper = _parse_side(bounds_match.group(3).strip())
+        bounds = (lower, upper)
+    elif re.search(r"\s+from\s+", expr_body, flags=re.IGNORECASE):
+        raise ValueError("Definite integral requires both bounds: 'from <lower> to <upper>'.")
+
+    dx_match = re.match(r"^(.+?)\s+d([a-zA-Z])$", expr_body)
+    if dx_match:
+        expr_body = dx_match.group(1).strip()
+        if not wrt_vars:
+            wrt_vars = (Symbol(dx_match.group(2)),)
+
+    return expr_body, wrt_vars, bounds
+
+
+def _extract_command(text: str) -> tuple[str, str, tuple[Symbol, ...], Optional[tuple[Expr, Expr]]]:
+    """Detect calculus prefixes like 'integrate ...', 'diff ...', 'partial ...', or 'd/dx ...'."""
+    int_prefix = re.match(
+        r"^(?:integrate|integral\s+of|integral|int)\s+(.+)$",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if int_prefix:
+        expr_body, wrt_vars, bounds = _extract_integral(int_prefix.group(1).strip())
+        return "integrate", expr_body, wrt_vars, bounds
+
     partial_frac = re.match(
         r"^(?:∂\s*/\s*∂|del\s*/\s*del)\s*([a-zA-Z])\s+(.+)$",
         text,
         flags=re.IGNORECASE,
     )
     if partial_frac:
-        return "partial", partial_frac.group(2).strip(), (Symbol(partial_frac.group(1)),)
+        return "partial", partial_frac.group(2).strip(), (Symbol(partial_frac.group(1)),), None
 
     partial_prefix = re.match(
         r"^(?:partial\s+differentiation\s+of|partial\s+derivative\s+of|partial\s+diff|partial)\s+(.+)$",
@@ -126,11 +171,11 @@ def _extract_command(text: str) -> tuple[str, str, tuple[Symbol, ...]]:
     )
     if partial_prefix:
         expr_body, wrt_vars = _parse_wrt_clause(partial_prefix.group(1).strip())
-        return "partial", expr_body, wrt_vars
+        return "partial", expr_body, wrt_vars, None
 
     d_prefix = re.match(r"^d\s*/\s*d([a-zA-Z])\s+(.+)$", text, flags=re.IGNORECASE)
     if d_prefix:
-        return "diff", d_prefix.group(2).strip(), (Symbol(d_prefix.group(1)),)
+        return "diff", d_prefix.group(2).strip(), (Symbol(d_prefix.group(1)),), None
 
     diff_prefix = re.match(
         r"^(?:differentiate|derivative\s+of|derivative|diff)\s+(.+)$",
@@ -139,22 +184,26 @@ def _extract_command(text: str) -> tuple[str, str, tuple[Symbol, ...]]:
     )
     if diff_prefix:
         expr_body, wrt_vars = _parse_wrt_clause(diff_prefix.group(1).strip())
-        return "diff", expr_body, wrt_vars
+        return "diff", expr_body, wrt_vars, None
 
-    return "auto", text, ()
+    return "auto", text, (), None
 
 
 def parse_math_input(raw_input: str) -> ParsedProblem:
-    """Parse an expression, differentiation/partial command, single equation, or system."""
+    """Parse an expression, calculus command, single equation, or system."""
     text = raw_input.strip()
     if not text:
         raise ValueError("Please enter a mathematical expression or equation.")
 
-    operation, body, wrt_vars = _extract_command(text)
-    if operation in {"diff", "partial"}:
+    operation, body, wrt_vars, limits = _extract_command(text)
+    if operation in {"diff", "partial", "integrate"}:
         if "=" in body:
-            label = "Partial differentiation" if operation == "partial" else "Differentiation"
-            raise ValueError(f"{label} expects an expression, not an '=' equation.")
+            labels = {
+                "diff": "Differentiation",
+                "partial": "Partial differentiation",
+                "integrate": "Integration",
+            }
+            raise ValueError(f"{labels[operation]} expects an expression, not an '=' equation.")
         lhs = _parse_side(body)
         raw_expr = _parse_side(body, evaluate=False)
         symbols = sorted(lhs.free_symbols, key=lambda sym: sym.name)
@@ -170,6 +219,7 @@ def parse_math_input(raw_input: str) -> ParsedProblem:
             operation=operation,
             target_var=wrt_vars[0] if len(wrt_vars) == 1 else None,
             wrt_vars=wrt_vars,
+            limits=limits,
         )
 
     chunks = _split_top_level(text)

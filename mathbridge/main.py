@@ -40,7 +40,26 @@ def solve_text(user_input: str) -> str:
     for index, step in enumerate(explanation.steps, start=1):
         lines.append(f"  {index}. {step}")
 
-    if result.category == "partial_derivative":
+    if result.category == "integral":
+        var = result.extra["variable"]
+        limits = result.extra["limits"]
+        if limits is None:
+            if not result.extra["has_closed_form"]:
+                lines.append(
+                    f"Answer   : No elementary closed form ({format_math(result.answer)})"
+                )
+            else:
+                lines.append(
+                    f"Answer   : ∫ ({format_math(problem.lhs)}) d{var} = {format_math(result.answer)} + C"
+                )
+        else:
+            lower, upper = limits
+            approx = format_approx(result.answer)
+            approx_str = f"  ({approx})" if approx else ""
+            lines.append(
+                f"Answer   : ∫[{format_math(lower)}..{format_math(upper)}] ({format_math(problem.lhs)}) d{var} = {format_math(result.answer)}{approx_str}"
+            )
+    elif result.category == "partial_derivative":
         mode = result.extra["mode"]
         if mode == "single":
             var = result.extra["variable"]
@@ -109,7 +128,7 @@ def main() -> None:
 
     print("MathBridge AI — Terminal Math Platform (type 'exit' to quit)")
     print(
-        "Examples: x^2 + 5x + 6 = 0  |  xy = 6, x + y = 5  |  diff x^3 * sin(x)  |  partial x^2*y + y^3\n"
+        "Examples: x^2 + 5x + 6 = 0  |  xy = 6, x + y = 5  |  diff x^3 * sin(x)  |  integrate x*cos(x)\n"
     )
 
     while True:

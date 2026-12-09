@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Any
 
-from sympy import Eq, Symbol, diff, expand, factor, simplify, solve
+from sympy import Eq, Integral, N, Symbol, diff, expand, factor, integrate, simplify, solve
 
 from mathbridge.classifier.problem_classifier import ProblemClassification
 from mathbridge.parser.expression_parser import ParsedProblem
@@ -23,7 +23,59 @@ def solve_basic_problem(
     problem: ParsedProblem,
     classification: ProblemClassification,
 ) -> SolveResult:
-    """Solve a derivative, system of equations, equation, equality check, or expression."""
+    """Solve an integral, partial derivative, derivative, system, equation, or expression."""
+    if classification.category == "integral":
+        target = problem.target_var or (
+            problem.variables[0] if problem.variables else Symbol("x")
+        )
+        raw_antideriv = integrate(problem.lhs, target)
+        has_closed_antideriv = not raw_antideriv.has(Integral)
+        antideriv = simplify(raw_antideriv) if has_closed_antideriv else None
+
+        if problem.limits is None:
+            return SolveResult(
+                category="integral",
+                label=classification.label,
+                answer=antideriv if has_closed_antideriv else raw_antideriv,
+                extra={
+                    "variable": target,
+                    "limits": None,
+                    "has_closed_form": has_closed_antideriv,
+                    "is_numerical": False,
+                    "antiderivative": antideriv,
+                },
+            )
+
+        lower, upper = problem.limits
+        definite_val = simplify(integrate(problem.lhs, (target, lower, upper)))
+        if definite_val.has(Integral):
+            num_val = N(Integral(problem.lhs, (target, lower, upper)), 8)
+            return SolveResult(
+                category="integral",
+                label=classification.label,
+                answer=num_val,
+                extra={
+                    "variable": target,
+                    "limits": (lower, upper),
+                    "has_closed_form": False,
+                    "is_numerical": True,
+                    "antiderivative": antideriv,
+                },
+            )
+
+        return SolveResult(
+            category="integral",
+            label=classification.label,
+            answer=definite_val,
+            extra={
+                "variable": target,
+                "limits": (lower, upper),
+                "has_closed_form": True,
+                "is_numerical": False,
+                "antiderivative": antideriv,
+            },
+        )
+
     if classification.category == "partial_derivative":
         if len(problem.wrt_vars) > 1:
             answer = simplify(diff(problem.lhs, *problem.wrt_vars))

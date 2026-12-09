@@ -6,8 +6,8 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)
 ![SymPy](https://img.shields.io/badge/Engine-SymPy-3B5526)
-![Tests](https://img.shields.io/badge/Tests-729%20passing-brightgreen)
-![Milestone](https://img.shields.io/badge/Status-Milestone%201%20(v0.1)-orange)
+![Tests](https://img.shields.io/badge/Tests-945%20passing-brightgreen)
+![Milestone](https://img.shields.io/badge/Status-Milestone%201%20Complete%20(v0.1)-brightgreen)
 
 </div>
 
@@ -31,6 +31,8 @@ Right now, **Milestone 1 (`Mathematics Solver v0.1`)** runs as a fast, verified 
 | **Systems of Equations** | `xy = 6, x + y = 6`, `2x + y = 10, x - y = 2` | Automatic `xy` → `x·y` splitting, linear & nonlinear systems |
 | **Equality Checks** | `3^2 + 4^2 = 5^2` | Verifies symbolic or numeric identities (`True` / `False`) |
 | **Differentiation** | `diff x^3 * sin(x)`, `d/dx e^(2x)`, `diff (x^2 + 1)^4` | Product, Quotient, Chain, Power, Trig, Inverse Trig, Exp/Log rules + numerical verification |
+| **Partial Differentiation** | `partial x^2*y + y^3`, `partial x^3*y^2 wrt x, y` | Single-variable, full gradient (`∂f/∂x, ∂f/∂y`), and mixed higher-order partials |
+| **Integration** | `integrate x*cos(x)`, `integrate 2x*cos(x^2)`, `integrate sin(x) from 0 to pi` | Indefinite & definite, u-substitution, integration by parts (LIATE), FTC + derivative verification |
 | **Clean Formatting** | `√`, `∛`, `²`, `³`, `≈` | Readable Unicode math output + decimal approximations for complex/radical roots |
 
 ---
@@ -80,7 +82,7 @@ MathBridge/
 │   ├── solver/                  # Symbolic solving engine (SymPy)
 │   ├── steps/                   # Step-by-step tutor + Unicode math formatter
 │   └── verification/            # Independent root substitution & finite-difference checks
-├── tests/                       # 729 automated pytest cases (equations + differentiation)
+├── tests/                       # 945 automated pytest cases (algebra, differentiation, partial, integration)
 └── requirements.txt             # Minimal Python dependencies (sympy, pytest)
 ```
 
@@ -122,7 +124,8 @@ python -m pytest
 - [x] **v0.1 Foundation:** Modular pipeline (`parser → classifier → solver → steps → verification`)
 - [x] **Algebra & Systems:** Expressions, squares, linear/quadratic/cubic equations, 2-variable systems + 200 tests
 - [x] **Differentiation:** Power, Product, Quotient, Chain, Trig, Inverse Trig, Exp/Log rules + 500 progressive tests
-- [ ] **Milestone 1 Finish — Integration:** Indefinite & definite integration, u-substitution, integration by parts, derivative verification
+- [x] **Partial Differentiation:** Single, gradient, and mixed higher-order partials + 200 tests
+- [x] **Milestone 1 Complete — Integration:** Indefinite & definite integration, u-substitution, integration by parts, derivative verification
 - [ ] **Milestone 2:** Handwriting Recognition (image preprocessing + math OCR / LaTeX)
 - [ ] **Milestone 3:** End-to-End Pipeline (Image → Recognition → Solver → Verification)
 - [ ] **Milestone 4:** FastAPI Backend & Structured JSON API

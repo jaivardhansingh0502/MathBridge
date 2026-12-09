@@ -1,6 +1,6 @@
 """Verify solved answers independently using SymPy substitution and finite differences."""
 
-from sympy import diff, simplify
+from sympy import Integral, N, diff, simplify
 
 from mathbridge.parser.expression_parser import ParsedProblem
 from mathbridge.solver.basic_solver import SolveResult
@@ -34,8 +34,49 @@ def _fixed_other_vars(variables, target_var) -> dict:
     return {v: sample_values[idx % len(sample_values)] for idx, v in enumerate(others)}
 
 
+def _expressions_match(expr_a, expr_b, var) -> bool:
+    """Check equivalence symbolically first, with numerical spot-check fallback for trig identities."""
+    try:
+        if simplify(expr_a - expr_b) == 0:
+            return True
+    except Exception:
+        pass
+    for point in (1.37, 0.73, 2.11):
+        try:
+            va = complex(expr_a.subs(var, point).evalf())
+            vb = complex(expr_b.subs(var, point).evalf())
+            tol = max(1e-6, 1e-6 * max(abs(va), abs(vb)))
+            if abs(va - vb) > tol:
+                return False
+        except Exception:
+            return False
+    return True
+
+
 def verify_solution(problem: ParsedProblem, result: SolveResult) -> bool:
     """Check whether the calculated answer satisfies the original problem."""
+    if result.category == "integral":
+        var = result.extra["variable"]
+        limits = result.extra["limits"]
+        if limits is None:
+            if not result.extra["has_closed_form"]:
+                return False
+            return _expressions_match(diff(result.answer, var), problem.lhs, var)
+
+        lower, upper = limits
+        antideriv = result.extra.get("antiderivative")
+        if antideriv is not None and not _expressions_match(diff(antideriv, var), problem.lhs, var):
+            return False
+        if not problem.variables or len(problem.variables) <= 1:
+            try:
+                quad = complex(N(Integral(problem.lhs, (var, lower, upper)), 8))
+                ans = complex(N(result.answer, 8))
+                tol = max(1e-4, 1e-4 * abs(quad))
+                return abs(quad - ans) <= tol
+            except Exception:
+                return antideriv is not None
+        return antideriv is not None
+
     if result.category == "partial_derivative":
         mode = result.extra["mode"]
         if mode == "mixed":
