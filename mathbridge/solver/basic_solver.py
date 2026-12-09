@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Any
 
-from sympy import Eq, Integral, N, Symbol, diff, expand, factor, integrate, simplify, solve
+from sympy import Add, Eq, Integral, Mul, N, Symbol, diff, exp, expand, factor, integrate, simplify, solve
 
 from mathbridge.classifier.problem_classifier import ProblemClassification
 from mathbridge.parser.expression_parser import ParsedProblem
@@ -19,6 +19,30 @@ class SolveResult:
     extra: dict[str, Any]
 
 
+def match_exp_cancellation(expr, var):
+    """Match textbook integrals of the form e^(k*x) * (k*f(x) + f'(x)) -> e^(k*x) * f(x)."""
+    if not isinstance(expr, Mul):
+        return None
+    exp_factors = [
+        arg for arg in expr.args if isinstance(arg, exp) and arg.args and arg.args[0].has(var)
+    ]
+    if len(exp_factors) != 1:
+        return None
+    exp_part = exp_factors[0]
+    exponent = exp_part.args[0]
+    k = simplify(diff(exponent, var))
+    if k == 0 or k.has(var):
+        return None
+
+    rest = simplify(expr / exp_part)
+    expanded_rest = expand(rest)
+    for term in Add.make_args(rest) + Add.make_args(expanded_rest):
+        f_candidate = simplify(term / k)
+        if simplify(k * f_candidate + diff(f_candidate, var) - rest) == 0:
+            return exp_part, f_candidate, simplify(exp_part * f_candidate)
+    return None
+
+
 def solve_basic_problem(
     problem: ParsedProblem,
     classification: ProblemClassification,
@@ -30,6 +54,11 @@ def solve_basic_problem(
         )
         raw_antideriv = integrate(problem.lhs, target)
         has_closed_antideriv = not raw_antideriv.has(Integral)
+        if not has_closed_antideriv:
+            matched = match_exp_cancellation(problem.lhs, target)
+            if matched is not None:
+                raw_antideriv = matched[2]
+                has_closed_antideriv = True
         antideriv = simplify(raw_antideriv) if has_closed_antideriv else None
 
         if problem.limits is None:

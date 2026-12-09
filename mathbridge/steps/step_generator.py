@@ -6,7 +6,7 @@ from sympy import Add, Function, Mul, Poly, Pow, cos, diff, exp, integrate, log,
 
 from mathbridge.classifier.problem_classifier import ProblemClassification
 from mathbridge.parser.expression_parser import ParsedProblem
-from mathbridge.solver.basic_solver import SolveResult
+from mathbridge.solver.basic_solver import SolveResult, match_exp_cancellation
 from mathbridge.steps.formatter import format_math
 
 
@@ -363,6 +363,16 @@ def _indefinite_steps(expr, var, antideriv, has_closed_form: bool) -> StepExplan
     if not expr.has(var):
         steps.append(f"Integrate constant {format_math(expr)} wrt {var}: {format_math(antideriv)} + C")
         return StepExplanation(method="Constant Integration Rule", steps=steps)
+
+    exp_cancel = match_exp_cancellation(expr, var)
+    if exp_cancel is not None:
+        exp_part, f_cand, result_expr = exp_cancel
+        steps.append(
+            f"Recognize textbook pattern ∫ e^(kx)·(k·f({var}) + f'({var})) d{var} = e^(kx)·f({var}) + C"
+        )
+        steps.append(f"Here e^(kx) = {format_math(exp_part)} and f({var}) = {format_math(f_cand)}")
+        steps.append(f"Result: {format_math(result_expr)} + C")
+        return StepExplanation(method="Exponential Cancellation Rule", steps=steps)
 
     if isinstance(expr, Add):
         steps.append("Apply Sum/Difference Rule: integrate each term separately.")

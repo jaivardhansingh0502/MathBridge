@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)
 ![SymPy](https://img.shields.io/badge/Engine-SymPy-3B5526)
-![Tests](https://img.shields.io/badge/Tests-945%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-1%2C546%20passing-brightgreen)
 ![Milestone](https://img.shields.io/badge/Status-Milestone%201%20Complete%20(v0.1)-brightgreen)
 
 </div>
@@ -82,7 +82,7 @@ MathBridge/
 │   ├── solver/                  # Symbolic solving engine (SymPy)
 │   ├── steps/                   # Step-by-step tutor + Unicode math formatter
 │   └── verification/            # Independent root substitution & finite-difference checks
-├── tests/                       # 945 automated pytest cases (algebra, differentiation, partial, integration)
+├── tests/                       # 1,546 automated pytest cases (algebra, differentiation, partial, integration)
 └── requirements.txt             # Minimal Python dependencies (sympy, pytest)
 ```
 

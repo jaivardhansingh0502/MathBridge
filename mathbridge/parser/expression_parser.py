@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-from sympy import E, Expr, Pow, Symbol, acos, asin, atan, oo, pi
+from sympy import E, Expr, Pow, Symbol, acos, asin, atan, csc, oo, pi
 from sympy.parsing.sympy_parser import (
     convert_xor,
     implicit_multiplication_application,
@@ -23,6 +23,7 @@ LOCAL_DICT = {
     "pi": pi,
     "oo": oo,
     "inf": oo,
+    "cosec": csc,
     "arcsin": asin,
     "arccos": acos,
     "arctan": atan,
