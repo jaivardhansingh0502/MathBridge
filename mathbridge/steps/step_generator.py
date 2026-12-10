@@ -537,12 +537,105 @@ def _multi_integral_steps(problem: ParsedProblem, result: SolveResult) -> StepEx
     return StepExplanation(method=f"Iterated Definite {kind} Integration", steps=steps)
 
 
+def _matrix_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanation:
+    """Generate clear linear-algebra steps for matrix operations."""
+    op = result.extra["op"]
+    mat = result.extra["matrix"]
+    dims = f"{mat.rows}×{mat.cols}"
+    steps = [f"Input matrix ({dims}): {format_math(mat)}"]
+
+    if op == "det":
+        if mat.rows == 2:
+            a, b, c, d = mat[0, 0], mat[0, 1], mat[1, 0], mat[1, 1]
+            steps.append(
+                f"Apply 2×2 determinant formula (a·d - b·c): "
+                f"({format_math(a)})·({format_math(d)}) - ({format_math(b)})·({format_math(c)})"
+            )
+        elif mat.rows == 3:
+            steps.append("Expand determinant by cofactors along the first row.")
+        else:
+            steps.append(f"Compute {dims} determinant via row reduction / cofactor expansion.")
+        steps.append(f"Determinant = {format_math(result.answer)}")
+        return StepExplanation(method="Matrix Determinant", steps=steps)
+
+    if op == "inv":
+        det_val = result.extra["det"]
+        steps.append(f"Verify invertibility: det(A) = {format_math(det_val)} ≠ 0.")
+        if mat.rows == 2:
+            steps.append("Apply 2×2 inverse formula: (1 / det) · [d, -b; -c, a].")
+        else:
+            steps.append("Augment [A | I] and row-reduce to [I | A⁻¹].")
+        steps.append(f"A⁻¹ = {format_math(result.answer)}")
+        return StepExplanation(method="Matrix Inversion", steps=steps)
+
+    if op == "transpose":
+        steps.append("Swap rows and columns: (Aᵀ)[i, j] = A[j, i].")
+        steps.append(f"Aᵀ = {format_math(result.answer)}")
+        return StepExplanation(method="Matrix Transpose", steps=steps)
+
+    if op == "rref":
+        pivots = result.extra["pivots"]
+        steps.append("Apply Gaussian-Jordan elimination to reach Reduced Row Echelon Form.")
+        steps.append(f"Identified {len(pivots)} pivot column(s): {list(pivots)}")
+        return StepExplanation(method="Gauss-Jordan Elimination (RREF)", steps=steps)
+
+    if op == "rank":
+        pivots = result.extra["pivots"]
+        steps.append(f"Row-reduce to RREF: {format_math(result.extra['rref'])}")
+        steps.append(f"Count non-zero pivot rows: rank = {result.answer} (pivots at {list(pivots)})")
+        return StepExplanation(method="Rank via RREF Pivots", steps=steps)
+
+    if op == "trace":
+        diag = " + ".join(format_math(mat[i, i]) for i in range(mat.rows))
+        steps.append(f"Sum main diagonal entries: {diag}")
+        steps.append(f"Trace = {format_math(result.answer)}")
+        return StepExplanation(method="Diagonal Trace Sum", steps=steps)
+
+    if op == "eigenvalues":
+        steps.append(f"Form characteristic polynomial det(A - λI) = {format_math(result.extra['charpoly'])} = 0")
+        eigs = ", ".join(f"{format_math(val)} (mult {mult})" for val, mult in result.answer.items())
+        steps.append(f"Solve for λ: {eigs}")
+        return StepExplanation(method="Characteristic Polynomial Eigenvalues", steps=steps)
+
+    if op == "eigenvectors":
+        steps.append("Solve (A - λI)v = 0 for each eigenvalue λ.")
+        for eig_val, mult, vecs in result.answer:
+            vec_text = ", ".join(format_math(v) for v in vecs)
+            steps.append(f"λ = {format_math(eig_val)} (mult {mult}) → basis vector(s): {vec_text}")
+        return StepExplanation(method="Eigenspace Basis Computation", steps=steps)
+
+    if op == "solve_linear":
+        rhs = result.extra["rhs"]
+        unknowns = result.extra["unknowns"]
+        steps[0] = f"Solve linear system A·x = b with A = {format_math(mat)} and b = {format_math(rhs)}"
+        steps.append(f"Solve for unknowns ({', '.join(str(u) for u in unknowns)}) using Gaussian elimination.")
+        if result.answer is None:
+            steps.append("System is inconsistent — no solution exists.")
+        else:
+            steps.append(f"Solution vector: {format_math(result.answer)}")
+        return StepExplanation(method="Linear Matrix System Solve (Ax = b)", steps=steps)
+
+    if op == "arithmetic":
+        steps[0] = f"Evaluate matrix arithmetic expression: {problem.raw_input.strip()}"
+        steps.append(f"Result ({result.answer.rows}×{result.answer.cols}): {format_math(result.answer)}")
+        return StepExplanation(method="Matrix Arithmetic Evaluation", steps=steps)
+
+    summary = result.extra["summary"]
+    steps.append(f"Shape: {summary['shape'][0]}×{summary['shape'][1]}, Rank: {summary['rank']}")
+    if "det" in summary:
+        steps.append(f"Determinant: {format_math(summary['det'])}, Trace: {format_math(summary['trace'])}")
+    return StepExplanation(method="Matrix Property Inspection", steps=steps)
+
+
 def generate_steps(
     problem: ParsedProblem,
     classification: ProblemClassification,
     result: SolveResult,
 ) -> StepExplanation:
     """Build step-by-step explanations for a solved problem without inventing unsupported steps."""
+    if result.category == "matrix":
+        return _matrix_steps(problem, result)
+
     if result.category in {"double_integral", "multi_integral"}:
         return _multi_integral_steps(problem, result)
 

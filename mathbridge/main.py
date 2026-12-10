@@ -2,12 +2,12 @@
 
 import sys
 
-from sympy import Mul, Pow, simplify
+from sympy import MatrixBase, Mul, Pow, simplify
 
 from mathbridge.classifier.problem_classifier import classify_problem
 from mathbridge.parser.expression_parser import parse_math_input
 from mathbridge.solver.basic_solver import solve_basic_problem
-from mathbridge.steps.formatter import format_approx, format_math
+from mathbridge.steps.formatter import format_approx, format_math, format_matrix_block
 from mathbridge.steps.step_generator import generate_steps
 from mathbridge.verification.verifier import verify_solution
 
@@ -40,7 +40,46 @@ def solve_text(user_input: str) -> str:
     for index, step in enumerate(explanation.steps, start=1):
         lines.append(f"  {index}. {step}")
 
-    if result.category in {"double_integral", "multi_integral"}:
+    if result.category == "matrix":
+        op = result.extra["op"]
+        if op == "eigenvalues":
+            eigs = ",  ".join(
+                f"λ = {format_math(val)} (mult {mult})"
+                for val, mult in result.answer.items()
+            )
+            lines.append(f"Answer   : {eigs}")
+        elif op == "eigenvectors":
+            lines.append("Answers  :")
+            for idx, (val, mult, vecs) in enumerate(result.answer, start=1):
+                vec_str = ", ".join(format_math(v) for v in vecs)
+                lines.append(f"  {idx}. λ = {format_math(val)} (mult {mult}) → {vec_str}")
+        elif op == "solve_linear":
+            if result.answer is None:
+                lines.append("Answer   : No solution (inconsistent system)")
+            else:
+                unknowns = result.extra["unknowns"]
+                pairs = ",  ".join(
+                    f"{u} = {format_math(result.answer[i, 0])}"
+                    for i, u in enumerate(unknowns)
+                )
+                lines.append(f"Answer   : {pairs}")
+                lines.extend(format_matrix_block(result.answer))
+        elif op == "inspect":
+            summary = result.extra["summary"]
+            lines.append(
+                f"Answer   : {summary['shape'][0]}×{summary['shape'][1]} matrix, rank = {summary['rank']}"
+            )
+            if "det" in summary:
+                lines.append(
+                    f"           det = {format_math(summary['det'])}, trace = {format_math(summary['trace'])}"
+                )
+            lines.extend(format_matrix_block(result.answer))
+        elif isinstance(result.answer, MatrixBase):
+            lines.append("Answer   :")
+            lines.extend(format_matrix_block(result.answer))
+        else:
+            lines.append(f"Answer   : {format_math(result.answer)}")
+    elif result.category in {"double_integral", "multi_integral"}:
         axes = result.extra["axes"]
         limits_list = result.extra["limits_list"]
         diffs_str = " ".join(f"d{v}" for v in axes)

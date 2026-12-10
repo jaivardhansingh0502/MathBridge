@@ -1,8 +1,9 @@
 """Format SymPy expressions into clean, readable terminal math with Unicode symbols."""
 
 import re
+from typing import Any
 
-from sympy import Expr, N, Pow, Rational
+from sympy import Expr, MatrixBase, N, Pow, Rational
 from sympy.printing.str import StrPrinter
 
 
@@ -39,8 +40,14 @@ class MathUnicodePrinter(StrPrinter):
 _PRINTER = MathUnicodePrinter()
 
 
-def format_math(expr: Expr) -> str:
-    """Format a SymPy expression with √ symbols, superscripts, and clean spacing."""
+def format_math(expr: Any) -> str:
+    """Format a SymPy expression or Matrix with √ symbols, superscripts, and clean spacing."""
+    if isinstance(expr, MatrixBase):
+        rows = [
+            ", ".join(format_math(expr[r, c]) for c in range(expr.cols))
+            for r in range(expr.rows)
+        ]
+        return "[" + "; ".join(rows) + "]"
     text = _PRINTER.doprint(expr)
     # Remove noisy multiplication signs like 4*x -> 4x, 3*(...) -> 3(...), √3*i -> √3·i
     text = re.sub(r"(\d)\*([a-zA-Z(√∛])", r"\1\2", text)
@@ -51,6 +58,25 @@ def format_math(expr: Expr) -> str:
     # Clean spacing around slashes without breaking compact fractions like 1/2
     text = re.sub(r"\s*/\s*", " / ", text)
     return text
+
+
+def format_matrix_block(mat: MatrixBase, indent: str = "           ") -> list[str]:
+    """Render a SymPy Matrix as cleanly aligned Unicode box rows."""
+    cells = [
+        [format_math(mat[r, c]) for c in range(mat.cols)]
+        for r in range(mat.rows)
+    ]
+    col_widths = [
+        max(len(cells[r][c]) for r in range(mat.rows))
+        for c in range(mat.cols)
+    ]
+    inner_width = sum(col_widths) + 3 * max(0, mat.cols - 1) + 2
+    lines = [f"{indent}┌{' ' * inner_width}┐"]
+    for r in range(mat.rows):
+        padded = "   ".join(cells[r][c].rjust(col_widths[c]) for c in range(mat.cols))
+        lines.append(f"{indent}│ {padded} │")
+    lines.append(f"{indent}└{' ' * inner_width}┘")
+    return lines
 
 
 def format_approx(expr: Expr) -> str | None:

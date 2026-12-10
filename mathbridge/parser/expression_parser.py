@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 from sympy import E, Expr, Pow, Symbol, acos, asin, atan, csc, nan, oo, pi, zoo
 from sympy.parsing.sympy_parser import (
@@ -51,6 +51,8 @@ class ParsedProblem:
     ] = None
     multi_limits: Optional[tuple[tuple[Optional[Symbol], Expr, Expr], ...]] = None
     integral_order: int = 1
+    matrix_op: Optional[str] = None
+    matrix_rhs: Any = None
 
 
 _POWER_FUNCTIONS = (
@@ -359,10 +361,32 @@ def _extract_command(
 
 
 def parse_math_input(raw_input: str) -> ParsedProblem:
-    """Parse an expression, calculus command, single equation, or system."""
+    """Parse an expression, matrix operation, calculus command, single equation, or system."""
     text = raw_input.strip()
     if not text:
         raise ValueError("Please enter a mathematical expression or equation.")
+
+    from mathbridge.parser.matrix_parser import looks_like_matrix_input, parse_matrix_command
+
+    if looks_like_matrix_input(text):
+        matrix_op, matrix_lhs, matrix_rhs = parse_matrix_command(text)
+        all_syms = set(matrix_lhs.free_symbols)
+        if matrix_rhs is not None:
+            all_syms |= set(matrix_rhs[1].free_symbols)
+        symbols = sorted(all_syms, key=lambda sym: sym.name)
+        return ParsedProblem(
+            raw_input=raw_input,
+            lhs=matrix_lhs,
+            rhs=None,
+            equations=[],
+            variables=symbols,
+            has_equals=matrix_op == "solve_linear",
+            has_power=False,
+            has_square=False,
+            operation="matrix",
+            matrix_op=matrix_op,
+            matrix_rhs=matrix_rhs,
+        )
 
     operation, body, wrt_vars, limits, multi_limits, order = _extract_command(text)
     if operation in {"diff", "partial", "integrate", "double_integrate", "multi_integrate"}:

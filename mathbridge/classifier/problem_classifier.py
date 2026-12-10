@@ -11,7 +11,7 @@ from mathbridge.parser.expression_parser import ParsedProblem
 class ProblemClassification:
     """Detected category and metadata for a parsed problem."""
 
-    category: str  # "multi_integral" | "double_integral" | "integral" | "partial_derivative" | "derivative" | "system" | "equation" | "equality_check" | "expression"
+    category: str  # "matrix" | "multi_integral" | "double_integral" | "integral" | "partial_derivative" | "derivative" | "system" | "equation" | "equality_check" | "expression"
     label: str
     has_square: bool
 
@@ -77,8 +77,31 @@ def _multi_integral_label(order: int, is_definite: bool) -> str:
     return f"{prefix} {kind} Integration"
 
 
+_MATRIX_LABELS = {
+    "det": "Matrix Determinant",
+    "inv": "Matrix Inverse",
+    "transpose": "Matrix Transpose",
+    "rref": "Matrix Row Reduction (RREF)",
+    "rank": "Matrix Rank",
+    "trace": "Matrix Trace",
+    "eigenvalues": "Matrix Eigenvalues",
+    "eigenvectors": "Matrix Eigenvectors",
+    "solve_linear": "Matrix Linear System (Ax = b)",
+    "arithmetic": "Matrix Arithmetic",
+    "inspect": "Matrix Inspection",
+}
+
+
 def classify_problem(problem: ParsedProblem) -> ProblemClassification:
     """Determine what kind of math problem the user entered."""
+    if problem.operation == "matrix":
+        label = _MATRIX_LABELS.get(problem.matrix_op or "inspect", "Matrix Operation")
+        return ProblemClassification(
+            category="matrix",
+            label=label,
+            has_square=False,
+        )
+
     has_square = _detect_square(problem)
 
     if problem.operation in {"double_integrate", "multi_integrate"}:

@@ -199,7 +199,18 @@ def solve_basic_problem(
     problem: ParsedProblem,
     classification: ProblemClassification,
 ) -> SolveResult:
-    """Solve a multiple integral, double integral, integral, partial/derivative, system, equation, or expression."""
+    """Solve a matrix op, multiple integral, integral, partial/derivative, system, equation, or expression."""
+    if classification.category == "matrix":
+        from mathbridge.solver.matrix_solver import solve_matrix_problem
+
+        data = solve_matrix_problem(problem, classification)
+        return SolveResult(
+            category="matrix",
+            label=classification.label,
+            answer=data["answer"],
+            extra=data,
+        )
+
     if classification.category in {"double_integral", "multi_integral"}:
         return _solve_multi_integral(problem, classification)
 

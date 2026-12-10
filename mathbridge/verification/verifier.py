@@ -1,6 +1,6 @@
 """Verify solved answers independently using SymPy substitution and finite differences."""
 
-from sympy import Integral, N, diff, exp, exp_polar, lambdify, simplify
+from sympy import Integral, MatrixBase, N, diff, exp, exp_polar, eye, lambdify, simplify, zeros
 
 from mathbridge.parser.expression_parser import ParsedProblem
 from mathbridge.solver.basic_solver import SolveResult
@@ -157,8 +157,48 @@ def _verify_multi_definite_numerically(problem: ParsedProblem, result: SolveResu
         return bool(result.extra["has_closed_form"])
 
 
+def _verify_matrix(result: SolveResult) -> bool:
+    """Verify matrix results independently using linear-algebra identities."""
+    op = result.extra["op"]
+    mat = result.extra["matrix"]
+    ans = result.answer
+
+    if op == "inv":
+        n = mat.rows
+        return simplify(mat * ans - eye(n)) == zeros(n)
+    if op == "transpose":
+        return ans.T == mat
+    if op == "solve_linear":
+        if ans is None:
+            return False
+        rhs = result.extra["rhs"]
+        return simplify(mat * ans - rhs) == zeros(mat.rows, 1)
+    if op == "eigenvalues":
+        return all(simplify((mat - val * eye(mat.rows)).det()) == 0 for val in ans)
+    if op == "eigenvectors":
+        for eig_val, _, vecs in ans:
+            for vec in vecs:
+                if simplify(mat * vec - eig_val * vec) != zeros(mat.rows, 1):
+                    return False
+        return True
+    if op == "rref":
+        return ans.rank() == mat.rank()
+    if op == "rank":
+        return ans == result.extra["rref"].rank()
+    if op == "det":
+        return simplify(ans - mat.det()) == 0
+    if op == "trace":
+        return simplify(ans - sum(mat[i, i] for i in range(mat.rows))) == 0
+    if op in {"arithmetic", "inspect"}:
+        return isinstance(ans, MatrixBase)
+    return True
+
+
 def verify_solution(problem: ParsedProblem, result: SolveResult) -> bool:
     """Check whether the calculated answer satisfies the original problem."""
+    if result.category == "matrix":
+        return _verify_matrix(result)
+
     if result.category in {"double_integral", "multi_integral"}:
         axes = result.extra["axes"]
         if result.extra["limits_list"] is None:
