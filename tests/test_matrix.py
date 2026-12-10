@@ -1,4 +1,6 @@
-"""Tests for matrix operations, symbolic matrices, eigenvalues, RREF, and Ax = b systems."""
+"""Tests for matrix operations, symbolic matrices, eigenvalues, RREF, Ax = b, and 200 random float cases."""
+
+import random
 
 import pytest
 from sympy import Matrix, Symbol, simplify
@@ -126,3 +128,87 @@ def test_large_floating_point_matrix_eigenvalues_verified() -> None:
 
     _, _, _, _, ok_lin = _solve_matrix("solve [[2.5, 1.2], [1.1, 3.4]] * x = [[5.5], [4.2]]")
     assert ok_lin is True
+
+
+def _rand_float_matrix(rng: random.Random, size: int, scale: float, diag_boost: float = 0.0) -> str:
+    """Format a size×size matrix with random decimal values across varied scales."""
+    rows: list[str] = []
+    for r in range(size):
+        cells: list[str] = []
+        for c in range(size):
+            val = rng.uniform(-scale, scale)
+            if r == c and diag_boost:
+                val += diag_boost * (1 if val >= 0 else -1)
+            cells.append(f"{val:.4f}")
+        rows.append("[" + ", ".join(cells) + "]")
+    return "[" + ", ".join(rows) + "]"
+
+
+def _rand_float_vector(rng: random.Random, size: int, scale: float) -> str:
+    """Format a size×1 column vector with random decimal entries."""
+    return "[" + ", ".join(f"[{rng.uniform(-scale, scale):.4f}]" for _ in range(size)) + "]"
+
+
+def _build_200_random_matrix_cases() -> list[tuple[str, str]]:
+    """Generate 200 seeded random floating-point matrix test cases across 6 operation families."""
+    rng = random.Random(20261210)
+    scales = (0.05, 5.0, 250.0, 50000.0, 1e6)
+    cases: list[tuple[str, str]] = []
+
+    for i in range(40):
+        size = 2 if i < 25 else 3
+        scale = scales[i % len(scales)]
+        cases.append((f"eigenvalues {_rand_float_matrix(rng, size, scale)}", "Matrix Eigenvalues"))
+
+    for i in range(20):
+        scale = scales[i % len(scales)]
+        cases.append((f"eigenvectors {_rand_float_matrix(rng, 2, scale)}", "Matrix Eigenvectors"))
+
+    for i in range(30):
+        size = 2 if i < 18 else 3
+        scale = scales[i % len(scales)]
+        mat = _rand_float_matrix(rng, size, scale, diag_boost=scale * 2.5)
+        cases.append((f"inv {mat}", "Matrix Inverse"))
+
+    for i in range(30):
+        size = 2 if i < 18 else 3
+        scale = scales[i % len(scales)]
+        mat = _rand_float_matrix(rng, size, scale, diag_boost=scale * 2.5)
+        vec = _rand_float_vector(rng, size, scale)
+        cases.append((f"solve {mat} * x = {vec}", "Matrix Linear System (Ax = b)"))
+
+    for i in range(40):
+        size = 2 if i < 20 else 3
+        scale = scales[i % len(scales)]
+        mat = _rand_float_matrix(rng, size, scale)
+        if i % 2 == 0:
+            cases.append((f"det {mat}", "Matrix Determinant"))
+        else:
+            cases.append((f"trace {mat}", "Matrix Trace"))
+
+    for i in range(40):
+        size = 2 if i < 20 else 3
+        scale = scales[i % len(scales)]
+        m1 = _rand_float_matrix(rng, size, scale)
+        m2 = _rand_float_matrix(rng, size, scale)
+        if i % 2 == 0:
+            cases.append((f"transpose {m1}", "Matrix Transpose"))
+        else:
+            cases.append((f"{m1} * {m2} + {m1}", "Matrix Arithmetic"))
+
+    return cases
+
+
+RANDOM_200_MATRIX_CASES = _build_200_random_matrix_cases()
+
+
+def test_random_matrix_suite_has_200_cases() -> None:
+    assert len(RANDOM_200_MATRIX_CASES) == 200
+
+
+@pytest.mark.parametrize("raw_input,expected_label", RANDOM_200_MATRIX_CASES)
+def test_200_random_float_matrix_cases(raw_input: str, expected_label: str) -> None:
+    _, cls, _, exp_steps, ok = _solve_matrix(raw_input)
+    assert cls.label == expected_label
+    assert exp_steps.steps
+    assert ok is True
