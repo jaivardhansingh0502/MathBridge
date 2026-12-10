@@ -485,49 +485,56 @@ def _integral_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanat
     return StepExplanation(method=method, steps=steps)
 
 
-def _double_integral_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanation:
-    """Generate iterated inner-then-outer steps for double integration."""
-    inner_var = result.extra["inner_var"]
-    outer_var = result.extra["outer_var"]
-    inner_limits = result.extra["inner_limits"]
-    outer_limits = result.extra["outer_limits"]
-    inner_res = result.extra["inner_result"]
+def _multi_integral_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanation:
+    """Generate iterated inner-to-outer steps for 2D, 3D, and N-fold integration."""
+    axes = result.extra["axes"]
+    limits_list = result.extra["limits_list"]
+    stages = result.extra["stages"]
+    order = len(axes)
+    order_names = {2: "Double", 3: "Triple", 4: "Quadruple"}
+    kind = order_names.get(order, f"{order}-Fold")
+    diffs_str = " ".join(f"d{v}" for v in axes)
 
-    if inner_limits is None:
-        steps = [
-            f"Set up indefinite double integral: ∬ ({format_math(problem.lhs)}) d{inner_var} d{outer_var}",
-        ]
+    if limits_list is None:
+        sym = "∬" if order == 2 else ("∭" if order == 3 else f"∫^{order}")
+        steps = [f"Set up indefinite {kind.lower()} integral: {sym} ({format_math(problem.lhs)}) {diffs_str}"]
         if not result.extra["has_closed_form"]:
-            steps.append("No elementary closed-form double antiderivative found.")
-            return StepExplanation(method="Non-Elementary Double Integral", steps=steps)
-        steps.append(
-            f"Step 1 (Inner integral wrt {inner_var}, treating {outer_var} as constant): "
-            f"∫ ({format_math(problem.lhs)}) d{inner_var} = {format_math(inner_res)}"
-        )
-        steps.append(
-            f"Step 2 (Outer integral wrt {outer_var}): "
-            f"∫ ({format_math(inner_res)}) d{outer_var} = {format_math(result.answer)}"
-        )
-        return StepExplanation(method="Iterated Indefinite Double Integration", steps=steps)
+            steps.append(f"No elementary closed-form {kind.lower()} antiderivative found.")
+            return StepExplanation(method=f"Non-Elementary {kind} Integral", steps=steps)
 
-    l1, u1 = inner_limits
-    l2, u2 = outer_limits
+        prev_expr = problem.lhs
+        for idx, stage in enumerate(stages, start=1):
+            var = stage["var"]
+            others = [str(v) for v in axes if v != var]
+            note = f", treating {', '.join(others)} as constant" if idx < order else ""
+            label = "Inner" if idx == 1 else ("Outer" if idx == order else f"Stage {idx}")
+            steps.append(
+                f"Step {idx} ({label} integral wrt {var}{note}): "
+                f"∫ ({format_math(prev_expr)}) d{var} = {format_math(stage['result'])}"
+            )
+            prev_expr = stage["result"]
+        return StepExplanation(method=f"Iterated Indefinite {kind} Integration", steps=steps)
+
+    bounds_prefix = " ".join(
+        f"∫[{format_math(lo)}..{format_math(hi)}]"
+        for lo, hi in reversed(limits_list)
+    )
     steps = [
-        f"Set up iterated definite double integral: "
-        f"∫[{format_math(l2)}..{format_math(u2)}] ∫[{format_math(l1)}..{format_math(u1)}] "
-        f"({format_math(problem.lhs)}) d{inner_var} d{outer_var}",
-        f"Step 1 (Inner integral wrt {inner_var} from {format_math(l1)} to {format_math(u1)}): {format_math(inner_res)}",
+        f"Set up iterated definite {kind.lower()} integral: "
+        f"{bounds_prefix} ({format_math(problem.lhs)}) {diffs_str}"
     ]
-    if result.extra["is_numerical"]:
-        steps.append("Step 2 (Outer integral): evaluated numerically across outer bounds.")
-        method = "Numerical Definite Double Integration"
-    else:
+    for idx, stage in enumerate(stages, start=1):
+        var = stage["var"]
+        lo, hi = stage["limits"]
+        label = "Inner" if idx == 1 else ("Outer" if idx == order else f"Stage {idx}")
+        if idx == order and result.extra["is_numerical"]:
+            steps.append(f"Step {idx} ({label} integral): evaluated numerically across outer bounds.")
+            return StepExplanation(method=f"Numerical Definite {kind} Integration", steps=steps)
         steps.append(
-            f"Step 2 (Outer integral wrt {outer_var} from {format_math(l2)} to {format_math(u2)}): "
-            f"{format_math(result.answer)}"
+            f"Step {idx} ({label} integral wrt {var} from {format_math(lo)} to {format_math(hi)}): "
+            f"{format_math(stage['result'])}"
         )
-        method = "Iterated Definite Double Integration"
-    return StepExplanation(method=method, steps=steps)
+    return StepExplanation(method=f"Iterated Definite {kind} Integration", steps=steps)
 
 
 def generate_steps(
@@ -536,8 +543,8 @@ def generate_steps(
     result: SolveResult,
 ) -> StepExplanation:
     """Build step-by-step explanations for a solved problem without inventing unsupported steps."""
-    if result.category == "double_integral":
-        return _double_integral_steps(problem, result)
+    if result.category in {"double_integral", "multi_integral"}:
+        return _multi_integral_steps(problem, result)
 
     if result.category == "integral":
         return _integral_steps(problem, result)

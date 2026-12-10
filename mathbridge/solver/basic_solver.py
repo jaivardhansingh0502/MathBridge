@@ -43,88 +43,155 @@ def match_exp_cancellation(expr, var):
     return None
 
 
-def _resolve_double_vars(problem: ParsedProblem) -> tuple[Symbol, Symbol]:
-    """Pick (inner_var, outer_var) for double integration."""
-    if len(problem.wrt_vars) >= 2:
-        return problem.wrt_vars[0], problem.wrt_vars[1]
-    if len(problem.variables) >= 2:
-        return problem.variables[0], problem.variables[1]
-    if len(problem.variables) == 1:
-        first = problem.variables[0]
-        second = Symbol("y") if first != Symbol("y") else Symbol("x")
-        return first, second
-    return Symbol("x"), Symbol("y")
+_DEFAULT_AXES = ("x", "y", "z", "w", "u", "v", "t")
 
 
-def _order_double_bounds(
-    problem: ParsedProblem,
-) -> tuple[tuple[Symbol, Any, Any], tuple[Symbol, Any, Any]]:
-    """Return ((inner_var, l1, u1), (outer_var, l2, u2)) ordered safely for variable limits."""
-    default_inner, default_outer = _resolve_double_vars(problem)
-    (v1, l1, u1), (v2, l2, u2) = problem.double_limits  # type: ignore[misc]
-    var1 = v1 or default_inner
-    var2 = v2 or default_outer
-    if var1 == var2:
-        raise ValueError("Double integral variables must be distinct.")
+def _resolve_multi_vars(problem: ParsedProblem, count: int) -> list[Symbol]:
+    """Pick an ordered list of `count` distinct integration variables."""
+    chosen: list[Symbol] = []
+    for sym in list(problem.wrt_vars) + list(problem.variables):
+        if sym not in chosen:
+            chosen.append(sym)
+        if len(chosen) == count:
+            return chosen
+    for name in _DEFAULT_AXES:
+        cand = Symbol(name)
+        if cand not in chosen:
+            chosen.append(cand)
+        if len(chosen) == count:
+            return chosen
+    idx = 1
+    while len(chosen) < count:
+        cand = Symbol(f"x{idx}")
+        if cand not in chosen:
+            chosen.append(cand)
+        idx += 1
+    return chosen
 
-    b1_uses_v2 = l1.has(var2) or u1.has(var2)
-    b2_uses_v1 = l2.has(var1) or u2.has(var1)
-    if b1_uses_v2 and b2_uses_v1:
-        raise ValueError("Double integral bounds cannot depend on each other circularly.")
-    if b2_uses_v1:
-        return (var2, l2, u2), (var1, l1, u1)
-    return (var1, l1, u1), (var2, l2, u2)
+
+def _order_multi_bounds(problem: ParsedProblem) -> list[tuple[Symbol, Any, Any]]:
+    """Topologically order N bounds from innermost to outermost so outer bounds stay independent."""
+    raw_bounds = problem.multi_limits or problem.double_limits
+    assert raw_bounds is not None
+    default_vars = _resolve_multi_vars(problem, len(raw_bounds))
+
+    resolved: list[tuple[Symbol, Any, Any]] = []
+    seen: set[Symbol] = set()
+    for idx, (opt_var, lower, upper) in enumerate(raw_bounds):
+        var = opt_var or default_vars[idx]
+        if var in seen:
+            raise ValueError("Multiple integral variables must be distinct.")
+        seen.add(var)
+        resolved.append((var, lower, upper))
+
+    remaining = list(resolved)
+    outer_to_inner: list[tuple[Symbol, Any, Any]] = []
+    while remaining:
+        rem_vars = {item[0] for item in remaining}
+        # Pick the last independent bound so rectangular bounds preserve written (x, y, z) inner->outer order.
+        chosen_idx = None
+        for idx in range(len(remaining) - 1, -1, -1):
+            var, lower, upper = remaining[idx]
+            other_vars = rem_vars - {var}
+            if not (lower.free_symbols & other_vars) and not (upper.free_symbols & other_vars):
+                chosen_idx = idx
+                break
+        if chosen_idx is None:
+            raise ValueError("Multiple integral bounds cannot depend on each other circularly.")
+        outer_to_inner.append(remaining.pop(chosen_idx))
+
+    return list(reversed(outer_to_inner))
 
 
-def _solve_double_integral(
+def _solve_multi_integral(
     problem: ParsedProblem,
     classification: ProblemClassification,
 ) -> SolveResult:
-    """Solve an indefinite or definite double integral iteratively."""
-    if problem.double_limits is None:
-        inner_var, outer_var = _resolve_double_vars(problem)
-        inner_res = integrate(problem.lhs, inner_var)
-        has_inner = not inner_res.has(Integral)
-        inner_clean = simplify(inner_res) if has_inner else inner_res
-        outer_res = integrate(inner_clean, outer_var) if has_inner else Integral(inner_clean, outer_var)
-        has_closed = has_inner and not outer_res.has(Integral)
-        answer = simplify(outer_res) if has_closed else outer_res
+    """Solve any 2D, 3D, or N-D iterated indefinite or definite integral."""
+    raw_bounds = problem.multi_limits or problem.double_limits
+    order = max(2, problem.integral_order, len(raw_bounds) if raw_bounds else 0)
+
+    if raw_bounds is None:
+        axes = _resolve_multi_vars(problem, order)
+        current = problem.lhs
+        stages: list[dict[str, Any]] = []
+        has_closed = True
+        for var in axes:
+            if not has_closed:
+                current = Integral(current, var)
+                stages.append({"var": var, "limits": None, "result": current})
+                continue
+            step_res = integrate(current, var)
+            if step_res.has(Integral):
+                has_closed = False
+                current = step_res
+            else:
+                current = simplify(step_res)
+            stages.append({"var": var, "limits": None, "result": current})
+
+        extra: dict[str, Any] = {
+            "axes": axes,
+            "limits_list": None,
+            "stages": stages,
+            "has_closed_form": has_closed,
+            "is_numerical": False,
+        }
+        if order == 2:
+            extra.update(
+                {
+                    "inner_var": axes[0],
+                    "outer_var": axes[1],
+                    "inner_limits": None,
+                    "outer_limits": None,
+                    "inner_result": stages[0]["result"],
+                }
+            )
         return SolveResult(
-            category="double_integral",
+            category=classification.category,
             label=classification.label,
-            answer=answer,
-            extra={
-                "inner_var": inner_var,
-                "outer_var": outer_var,
-                "inner_limits": None,
-                "outer_limits": None,
-                "inner_result": inner_clean,
-                "has_closed_form": has_closed,
-                "is_numerical": False,
-            },
+            answer=current,
+            extra=extra,
         )
 
-    (inner_var, l1, u1), (outer_var, l2, u2) = _order_double_bounds(problem)
-    inner_res = simplify(integrate(problem.lhs, (inner_var, l1, u1)))
-    outer_res = simplify(integrate(inner_res, (outer_var, l2, u2)))
+    ordered = _order_multi_bounds(problem)
+    axes = [var for var, _, _ in ordered]
+    limits_list = [(l, u) for _, l, u in ordered]
+    current = problem.lhs
+    stages = []
+    has_closed = True
+    for var, lower, upper in ordered:
+        current = simplify(integrate(current, (var, lower, upper)))
+        if current.has(Integral):
+            has_closed = False
+        stages.append({"var": var, "limits": (lower, upper), "result": current})
+
     is_numerical = False
-    has_closed = not inner_res.has(Integral) and not outer_res.has(Integral)
-    if outer_res.has(Integral):
-        outer_res = N(Integral(problem.lhs, (inner_var, l1, u1), (outer_var, l2, u2)), 8)
+    if current.has(Integral):
+        current = N(Integral(problem.lhs, *ordered), 8)
         is_numerical = True
+
+    extra = {
+        "axes": axes,
+        "limits_list": limits_list,
+        "stages": stages,
+        "has_closed_form": has_closed,
+        "is_numerical": is_numerical,
+    }
+    if len(ordered) == 2:
+        extra.update(
+            {
+                "inner_var": axes[0],
+                "outer_var": axes[1],
+                "inner_limits": limits_list[0],
+                "outer_limits": limits_list[1],
+                "inner_result": stages[0]["result"],
+            }
+        )
     return SolveResult(
-        category="double_integral",
+        category=classification.category,
         label=classification.label,
-        answer=outer_res,
-        extra={
-            "inner_var": inner_var,
-            "outer_var": outer_var,
-            "inner_limits": (l1, u1),
-            "outer_limits": (l2, u2),
-            "inner_result": inner_res,
-            "has_closed_form": has_closed,
-            "is_numerical": is_numerical,
-        },
+        answer=current,
+        extra=extra,
     )
 
 
@@ -132,9 +199,9 @@ def solve_basic_problem(
     problem: ParsedProblem,
     classification: ProblemClassification,
 ) -> SolveResult:
-    """Solve a double integral, integral, partial derivative, derivative, system, equation, or expression."""
-    if classification.category == "double_integral":
-        return _solve_double_integral(problem, classification)
+    """Solve a multiple integral, double integral, integral, partial/derivative, system, equation, or expression."""
+    if classification.category in {"double_integral", "multi_integral"}:
+        return _solve_multi_integral(problem, classification)
 
     if classification.category == "integral":
         target = problem.target_var or (

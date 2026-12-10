@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)
 ![SymPy](https://img.shields.io/badge/Engine-SymPy-3B5526)
-![Tests](https://img.shields.io/badge/Tests-2%2C159%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-2%2C168%20passing-brightgreen)
 ![Milestone](https://img.shields.io/badge/Status-Milestone%201%20Complete%20(v0.1)-brightgreen)
 
 </div>
@@ -34,6 +34,7 @@
 | **Partial Differentiation** | `partial x^2*y + y^3`, `partial x^3*y^2 wrt x, y` | Single-variable, full gradient (`∂f/∂x, ∂f/∂y`), and mixed higher-order partials |
 | **Integration** | `integrate x*cos(x)`, `integrate 2x*cos(x^2)`, `integrate sin(x) from 0 to pi` | Indefinite & definite, u-substitution, IBP (LIATE), textbook $e^{kx}(k\,f + f')$ cancellation, FTC + derivative verification |
 | **Double Integration** | `double integrate x*y`, `double integrate x*y from x = 0 to y, y = 0 to 1` | Indefinite & definite iterated integrals, rectangular & variable-bound regions + 2D quadrature verification |
+| **Triple & Multiple Integration** | `triple integrate x*y*z`, `quadruple integrate x*y*z*w`, `integrate ... dx dy dz` | 3D, 4D & $N$-fold iterated integrals, auto-ordered variable regions & $O(N)$ / 3D quadrature verification |
 | **Clean Formatting** | `√`, `∛`, `²`, `³`, `≈` | Readable Unicode math output + decimal approximations for radical/complex roots |
 
 ---
@@ -107,6 +108,7 @@ Verified : True
 - **Partial Differentiation:** `partial x^2*y + y^3` · `del/del x sin(xy)` · `partial x^3*y^2 wrt x, y`
 - **Integration:** `integrate x*cos(x)` · `integrate 2x * cos(x^2) dx` · `integrate sin(x) from 0 to pi`
 - **Double Integration:** `double integrate x*y` · `integrate x*sin(y) dx dy` · `double integrate 1 from x = 0 to 1, y = 0 to sqrt(1 - x^2)`
+- **Triple & Multiple Integration:** `triple integrate x*y*z` · `triple integrate x*y*z from x = 0 to 1, y = 0 to 1 - x, z = 0 to 1 - x - y` · `quadruple integrate x*y*z*w`
 
 ---
 
@@ -121,11 +123,11 @@ MathBridge/
 │   ├── solver/                  # Symbolic solving engine (SymPy + textbook cancellation)
 │   ├── steps/                   # Step-by-step tutor + Unicode math formatter
 │   └── verification/            # Independent substitution, quadrature & finite-difference checks
-├── tests/                       # 2,159 automated pytest cases
+├── tests/                       # 2,168 automated pytest cases
 └── requirements.txt             # Minimal Python dependencies (sympy, pytest)
 ```
 
-### Automated Test Suite (`2,159 passing`)
+### Automated Test Suite (`2,168 passing`)
 
 | Test File | Scope | Cases |
 | :--- | :--- | :--- |
@@ -136,6 +138,7 @@ MathBridge/
 | `tests/test_integration.py` | Core, special-function, definite & 100 user benchmark integration cases | 111 |
 | `tests/test_500_double_integration.py` | 10 tiers of indefinite, rectangular & variable-bound 2D double integrals | 501 |
 | `tests/test_double_integration.py` | Core indefinite, rectangular, circular & validation double integral tests | 9 |
+| `tests/test_multi_integration.py` | Triple, quadruple, 5-fold, tetrahedral & paraboloid volume tests | 9 |
 | `tests/test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_setup.py` | Core unit, formatting, validation & edge-case tests | 34 |
 
 ---
@@ -177,7 +180,7 @@ python -m pytest
   - Modular architecture (`parser → classifier → solver → steps → verification`)
   - Algebra, systems of equations, degree-aware polynomials & Unicode formatting
   - Differentiation, partial differentiation, indefinite & definite integration
-  - **2,159 passing automated tests** (including 500+ double integration cases)
+  - **2,168 passing automated tests** (including double, triple & N-fold integration)
 - [ ] **Milestone 2:** Handwriting Recognition (image preprocessing + math OCR / LaTeX)
 - [ ] **Milestone 3:** End-to-End Pipeline (Image → Recognition → Solver → Verification)
 - [ ] **Milestone 4:** FastAPI Backend & Structured JSON API

@@ -49,6 +49,8 @@ class ParsedProblem:
     double_limits: Optional[
         tuple[tuple[Optional[Symbol], Expr, Expr], tuple[Optional[Symbol], Expr, Expr]]
     ] = None
+    multi_limits: Optional[tuple[tuple[Optional[Symbol], Expr, Expr], ...]] = None
+    integral_order: int = 1
 
 
 _POWER_FUNCTIONS = (
@@ -183,47 +185,57 @@ def _parse_single_bound(bound_text: str) -> tuple[Optional[Symbol], Expr, Expr]:
     return None, _parse_side(plain.group(1)), _parse_side(plain.group(2))
 
 
-def _split_double_bounds(bounds_text: str) -> list[str]:
-    """Split two double-integral bound clauses on ',' or 'and' outside parentheses."""
+def _split_multi_bounds(bounds_text: str) -> list[str]:
+    """Split 2 or more integral bound clauses on ',' (or 'and' for 2 bounds) outside parens."""
     comma_parts = _split_top_level(bounds_text)
-    if len(comma_parts) == 2:
+    if len(comma_parts) >= 2:
         return comma_parts
-    if len(comma_parts) > 2:
-        raise ValueError("Double integral expects exactly 2 bound pairs.")
     and_parts = re.split(r"\s+and\s+", bounds_text.strip(), flags=re.IGNORECASE)
     if len(and_parts) == 2:
         return [p.strip() for p in and_parts]
     raise ValueError(
-        "Double integral requires 2 bound pairs (e.g. 'from x = 0 to 2, y = 0 to 3')."
+        "Multiple integral requires at least 2 bound pairs (e.g. 'from x = 0 to 1, y = 0 to 2, z = 0 to 3')."
     )
 
 
-def _extract_double_integral(
+def _extract_multi_integral(
     body: str,
+    default_order: int = 2,
 ) -> tuple[
     str,
     tuple[Symbol, ...],
-    Optional[tuple[tuple[Optional[Symbol], Expr, Expr], tuple[Optional[Symbol], Expr, Expr]]],
+    Optional[tuple[tuple[Optional[Symbol], Expr, Expr], ...]],
+    int,
 ]:
-    """Parse integrand, optional 'wrt x, y' or 'dx dy', and optional 2D bounds."""
+    """Parse integrand, optional 'wrt ...' or 'dx dy ...', and optional N-D bounds."""
     expr_body, wrt_vars = _parse_wrt_clause(body)
-    double_bounds = None
+    multi_bounds: Optional[tuple[tuple[Optional[Symbol], Expr, Expr], ...]] = None
 
     from_match = re.match(r"^(.+?)\s+from\s+(.+)$", expr_body, flags=re.IGNORECASE)
     if from_match:
         expr_body = from_match.group(1).strip()
-        raw_pairs = _split_double_bounds(from_match.group(2))
-        b1 = _parse_single_bound(raw_pairs[0])
-        b2 = _parse_single_bound(raw_pairs[1])
-        double_bounds = (b1, b2)
+        raw_pairs = _split_multi_bounds(from_match.group(2))
+        if default_order >= 3 and len(raw_pairs) != default_order and len(raw_pairs) < 2:
+            raise ValueError(f"Expected {default_order} bound pairs for {default_order}-fold integral.")
+        multi_bounds = tuple(_parse_single_bound(pair) for pair in raw_pairs)
 
-    dxy_match = re.match(r"^(.+?)\s+d([a-zA-Z])\s+d([a-zA-Z])$", expr_body)
-    if dxy_match:
-        expr_body = dxy_match.group(1).strip()
+    diffs_match = re.match(r"^(.+?)\s+((?:d[a-zA-Z]\s+)+d[a-zA-Z])$", expr_body)
+    if diffs_match:
+        expr_body = diffs_match.group(1).strip()
+        diff_vars = tuple(Symbol(tok[1:]) for tok in diffs_match.group(2).split())
         if not wrt_vars:
-            wrt_vars = (Symbol(dxy_match.group(2)), Symbol(dxy_match.group(3)))
+            wrt_vars = diff_vars
 
-    return expr_body, wrt_vars, double_bounds
+    order = max(
+        default_order,
+        len(wrt_vars),
+        len(multi_bounds) if multi_bounds is not None else 0,
+    )
+    if multi_bounds is not None and len(multi_bounds) != order:
+        raise ValueError(
+            f"Expected {order} bound pairs to match {order} integration variables, got {len(multi_bounds)}."
+        )
+    return expr_body, wrt_vars, multi_bounds, order
 
 
 def _extract_integral(body: str) -> tuple[str, tuple[Symbol, ...], Optional[tuple[Expr, Expr]]]:
@@ -260,19 +272,24 @@ def _extract_command(
     str,
     tuple[Symbol, ...],
     Optional[tuple[Expr, Expr]],
-    Optional[tuple[tuple[Optional[Symbol], Expr, Expr], tuple[Optional[Symbol], Expr, Expr]]],
+    Optional[tuple[tuple[Optional[Symbol], Expr, Expr], ...]],
+    int,
 ]:
-    """Detect calculus prefixes including double_integrate, integrate, diff, and partial."""
-    double_int_prefix = re.match(
-        r"^(?:double\s+integrate|double\s+integral\s+of|double\s+integral|iint)\s+(.+)$",
-        text,
-        flags=re.IGNORECASE,
+    """Detect calculus prefixes including double/triple/multi_integrate, integrate, diff, and partial."""
+    multi_prefixes = (
+        (r"^(?:quadruple\s+integrate|quadruple\s+integral\s+of|quadruple\s+integral|iiiint)\s+(.+)$", "multi_integrate", 4),
+        (r"^(?:triple\s+integrate|triple\s+integral\s+of|triple\s+integral|iiint)\s+(.+)$", "multi_integrate", 3),
+        (r"^(?:multiple\s+integrate|multiple\s+integral\s+of|multiple\s+integral)\s+(.+)$", "multi_integrate", 2),
+        (r"^(?:double\s+integrate|double\s+integral\s+of|double\s+integral|iint)\s+(.+)$", "double_integrate", 2),
     )
-    if double_int_prefix:
-        expr_body, wrt_vars, double_bounds = _extract_double_integral(
-            double_int_prefix.group(1).strip()
-        )
-        return "double_integrate", expr_body, wrt_vars, None, double_bounds
+    for pattern, op_name, default_order in multi_prefixes:
+        matched = re.match(pattern, text, flags=re.IGNORECASE)
+        if matched:
+            expr_body, wrt_vars, multi_bounds, order = _extract_multi_integral(
+                matched.group(1).strip(), default_order=default_order
+            )
+            final_op = "double_integrate" if order == 2 and op_name == "double_integrate" else op_name
+            return final_op, expr_body, wrt_vars, None, multi_bounds, order
 
     int_prefix = re.match(
         r"^(?:integrate|integral\s+of|integral|int)\s+(.+)$",
@@ -281,15 +298,25 @@ def _extract_command(
     )
     if int_prefix:
         raw_int_body = int_prefix.group(1).strip()
-        if re.search(r"\s+d[a-zA-Z]\s+d[a-zA-Z]$", raw_int_body) or re.search(
-            r"\s+(?:wrt|with\s+respect\s+to)\s+[a-zA-Z]\s*,\s*[a-zA-Z]$",
-            raw_int_body,
-            flags=re.IGNORECASE,
-        ):
-            expr_body, wrt_vars, double_bounds = _extract_double_integral(raw_int_body)
-            return "double_integrate", expr_body, wrt_vars, None, double_bounds
+        has_multi_diffs = bool(re.search(r"\s+(?:d[a-zA-Z]\s+)+d[a-zA-Z]$", raw_int_body))
+        has_multi_wrt = bool(
+            re.search(
+                r"\s+(?:wrt|with\s+respect\s+to)\s+[a-zA-Z](?:\s*,\s*[a-zA-Z])+$",
+                raw_int_body,
+                flags=re.IGNORECASE,
+            )
+        )
+        has_multi_from = bool(
+            re.search(r"\s+from\s+.+?,", raw_int_body, flags=re.IGNORECASE)
+        )
+        if has_multi_diffs or has_multi_wrt or has_multi_from:
+            expr_body, wrt_vars, multi_bounds, order = _extract_multi_integral(
+                raw_int_body, default_order=2
+            )
+            op_name = "double_integrate" if order == 2 else "multi_integrate"
+            return op_name, expr_body, wrt_vars, None, multi_bounds, order
         expr_body, wrt_vars, bounds = _extract_integral(raw_int_body)
-        return "integrate", expr_body, wrt_vars, bounds, None
+        return "integrate", expr_body, wrt_vars, bounds, None, 1
 
     partial_frac = re.match(
         r"^(?:∂\s*/\s*∂|del\s*/\s*del)\s*([a-zA-Z])\s+(.+)$",
@@ -303,6 +330,7 @@ def _extract_command(
             (Symbol(partial_frac.group(1)),),
             None,
             None,
+            1,
         )
 
     partial_prefix = re.match(
@@ -312,11 +340,11 @@ def _extract_command(
     )
     if partial_prefix:
         expr_body, wrt_vars = _parse_wrt_clause(partial_prefix.group(1).strip())
-        return "partial", expr_body, wrt_vars, None, None
+        return "partial", expr_body, wrt_vars, None, None, 1
 
     d_prefix = re.match(r"^d\s*/\s*d([a-zA-Z])\s+(.+)$", text, flags=re.IGNORECASE)
     if d_prefix:
-        return "diff", d_prefix.group(2).strip(), (Symbol(d_prefix.group(1)),), None, None
+        return "diff", d_prefix.group(2).strip(), (Symbol(d_prefix.group(1)),), None, None, 1
 
     diff_prefix = re.match(
         r"^(?:differentiate|derivative\s+of|derivative|diff)\s+(.+)$",
@@ -325,9 +353,9 @@ def _extract_command(
     )
     if diff_prefix:
         expr_body, wrt_vars = _parse_wrt_clause(diff_prefix.group(1).strip())
-        return "diff", expr_body, wrt_vars, None, None
+        return "diff", expr_body, wrt_vars, None, None, 1
 
-    return "auto", text, (), None, None
+    return "auto", text, (), None, None, 1
 
 
 def parse_math_input(raw_input: str) -> ParsedProblem:
@@ -336,19 +364,25 @@ def parse_math_input(raw_input: str) -> ParsedProblem:
     if not text:
         raise ValueError("Please enter a mathematical expression or equation.")
 
-    operation, body, wrt_vars, limits, double_limits = _extract_command(text)
-    if operation in {"diff", "partial", "integrate", "double_integrate"}:
+    operation, body, wrt_vars, limits, multi_limits, order = _extract_command(text)
+    if operation in {"diff", "partial", "integrate", "double_integrate", "multi_integrate"}:
         if "=" in body:
             labels = {
                 "diff": "Differentiation",
                 "partial": "Partial differentiation",
                 "integrate": "Integration",
                 "double_integrate": "Double integration",
+                "multi_integrate": "Multiple integration",
             }
             raise ValueError(f"{labels[operation]} expects an expression, not an '=' equation.")
         lhs = _parse_side(body)
         raw_expr = _parse_side(body, evaluate=False)
         symbols = sorted(lhs.free_symbols, key=lambda sym: sym.name)
+        double_limits = (
+            (multi_limits[0], multi_limits[1])
+            if multi_limits is not None and len(multi_limits) == 2
+            else None
+        )
         return ParsedProblem(
             raw_input=raw_input,
             lhs=lhs,
@@ -363,6 +397,8 @@ def parse_math_input(raw_input: str) -> ParsedProblem:
             wrt_vars=wrt_vars,
             limits=limits,
             double_limits=double_limits,
+            multi_limits=multi_limits,
+            integral_order=order,
         )
 
     chunks = _split_top_level(text)

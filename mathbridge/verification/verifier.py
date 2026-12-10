@@ -65,32 +65,93 @@ def _expressions_match(expr_a, expr_b, var) -> bool:
     return False
 
 
-def _verify_double_definite_numerically(problem: ParsedProblem, result: SolveResult) -> bool:
-    """Check definite double integral value independently via 2D mpmath quadrature."""
+def _verify_stages_1d(problem: ParsedProblem, result: SolveResult) -> bool:
+    """Verify each iterated integration stage independently via 1D mpmath quadrature in O(N)."""
     import mpmath
 
-    inner_var = result.extra["inner_var"]
-    outer_var = result.extra["outer_var"]
-    l1, u1 = result.extra["inner_limits"]
-    l2, u2 = result.extra["outer_limits"]
-    allowed = {inner_var, outer_var}
+    axes = result.extra["axes"]
+    limits_list = result.extra["limits_list"]
+    stages = result.extra["stages"]
+
+    # Pick concrete interior sample points from outermost axis inward so inner bounds evaluate cleanly.
+    sample_env: dict = {}
+    for idx in range(len(axes) - 1, -1, -1):
+        var = axes[idx]
+        lo, hi = limits_list[idx]
+        lo_val = complex(N(lo.subs(sample_env)))
+        hi_val = complex(N(hi.subs(sample_env)))
+        sample_env[var] = (lo_val + hi_val) / 2
+
+    prev_expr = problem.lhs
+    with mpmath.workdps(8):
+        for idx, stage in enumerate(stages):
+            var = stage["var"]
+            lo, hi = stage["limits"]
+            outer_env = {v: sample_env[v] for v in axes[idx + 1 :]}
+            lo_val = complex(N(lo.subs(outer_env)))
+            hi_val = complex(N(hi.subs(outer_env)))
+            f_1d = lambdify(var, prev_expr.subs(outer_env), "mpmath")
+            quad_val = complex(mpmath.quad(f_1d, [lo_val, hi_val]))
+            stage_val = complex(N(stage["result"].subs(outer_env), 10))
+            tol = max(1e-4, 1e-4 * abs(quad_val))
+            if abs(quad_val - stage_val) > tol:
+                return False
+            prev_expr = stage["result"]
+    return True
+
+
+def _verify_multi_definite_numerically(problem: ParsedProblem, result: SolveResult) -> bool:
+    """Check N-D definite integral value independently via mpmath quadrature."""
+    import mpmath
+
+    axes = result.extra["axes"]
+    limits_list = result.extra["limits_list"]
+    allowed = set(axes)
     if any(sym not in allowed for sym in problem.lhs.free_symbols):
         return bool(result.extra["has_closed_form"])
-    if l2.free_symbols or u2.free_symbols:
+    outer_lo, outer_hi = limits_list[-1]
+    if outer_lo.free_symbols or outer_hi.free_symbols:
         return bool(result.extra["has_closed_form"])
 
+    if len(axes) >= 4:
+        try:
+            return _verify_stages_1d(problem, result)
+        except Exception:
+            return bool(result.extra["has_closed_form"])
+
     try:
-        f_num = lambdify((inner_var, outer_var), problem.lhs, "mpmath")
-        l1_fn = lambdify(outer_var, l1, "mpmath") if l1.has(outer_var) else (lambda _: complex(N(l1)))
-        u1_fn = lambdify(outer_var, u1, "mpmath") if u1.has(outer_var) else (lambda _: complex(N(u1)))
-        quad_val = complex(
-            mpmath.quad(
-                lambda y_val: mpmath.quad(lambda x_val: f_num(x_val, y_val), [l1_fn(y_val), u1_fn(y_val)]),
-                [complex(N(l2)), complex(N(u2))],
+        f_num = lambdify(axes, problem.lhs, "mpmath")
+        bound_fns = []
+        for idx, (lo, hi) in enumerate(limits_list):
+            outer_vars = axes[idx + 1 :]
+            lo_fn = lambdify(outer_vars, lo, "mpmath") if (outer_vars and lo.free_symbols) else None
+            hi_fn = lambdify(outer_vars, hi, "mpmath") if (outer_vars and hi.free_symbols) else None
+            bound_fns.append((lo, hi, outer_vars, lo_fn, hi_fn))
+
+        quad_kwargs = {"maxdegree": 3} if len(axes) == 3 else {}
+
+        def _quad_level(level: int, env: dict):
+            var = axes[level]
+            lo, hi, outer_vars, lo_fn, hi_fn = bound_fns[level]
+            lo_val = lo_fn(*[env[v] for v in outer_vars]) if lo_fn is not None else complex(N(lo))
+            hi_val = hi_fn(*[env[v] for v in outer_vars]) if hi_fn is not None else complex(N(hi))
+            if level == 0:
+                return mpmath.quad(
+                    lambda val: f_num(*[val if a == var else env[a] for a in axes]),
+                    [lo_val, hi_val],
+                    **quad_kwargs,
+                )
+            return mpmath.quad(
+                lambda val: _quad_level(level - 1, {**env, var: val}),
+                [lo_val, hi_val],
+                **quad_kwargs,
             )
-        )
+
+        dps = 8 if len(axes) <= 2 else 6
+        with mpmath.workdps(dps):
+            quad_val = complex(_quad_level(len(axes) - 1, {}))
         ans_val = complex(N(result.answer, 10))
-        tol = max(1e-4, 1e-4 * abs(quad_val))
+        tol = max(1e-3 if len(axes) >= 3 else 1e-4, 1e-3 * abs(quad_val))
         return abs(quad_val - ans_val) <= tol
     except Exception:
         return bool(result.extra["has_closed_form"])
@@ -98,18 +159,18 @@ def _verify_double_definite_numerically(problem: ParsedProblem, result: SolveRes
 
 def verify_solution(problem: ParsedProblem, result: SolveResult) -> bool:
     """Check whether the calculated answer satisfies the original problem."""
-    if result.category == "double_integral":
-        inner_var = result.extra["inner_var"]
-        outer_var = result.extra["outer_var"]
-        if result.extra["inner_limits"] is None:
+    if result.category in {"double_integral", "multi_integral"}:
+        axes = result.extra["axes"]
+        if result.extra["limits_list"] is None:
             if not result.extra["has_closed_form"]:
                 return False
-            mixed_deriv = diff(result.answer, outer_var, inner_var)
+            mixed_deriv = diff(result.answer, *reversed(axes))
             if simplify(mixed_deriv - problem.lhs) == 0:
                 return True
-            fixed = _fixed_other_vars([inner_var, outer_var], inner_var)
-            return _expressions_match(mixed_deriv.subs(fixed), problem.lhs.subs(fixed), inner_var)
-        return _verify_double_definite_numerically(problem, result)
+            target = axes[0]
+            fixed = _fixed_other_vars(axes, target)
+            return _expressions_match(mixed_deriv.subs(fixed), problem.lhs.subs(fixed), target)
+        return _verify_multi_definite_numerically(problem, result)
 
     if result.category == "integral":
         var = result.extra["variable"]

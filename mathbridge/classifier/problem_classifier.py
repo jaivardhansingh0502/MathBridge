@@ -11,7 +11,7 @@ from mathbridge.parser.expression_parser import ParsedProblem
 class ProblemClassification:
     """Detected category and metadata for a parsed problem."""
 
-    category: str  # "double_integral" | "integral" | "partial_derivative" | "derivative" | "system" | "equation" | "equality_check" | "expression"
+    category: str  # "multi_integral" | "double_integral" | "integral" | "partial_derivative" | "derivative" | "system" | "equation" | "equality_check" | "expression"
     label: str
     has_square: bool
 
@@ -69,19 +69,25 @@ def _equation_label(problem: ParsedProblem, has_square: bool) -> str:
     return "Quadratic Equation" if has_square else "Equation"
 
 
+def _multi_integral_label(order: int, is_definite: bool) -> str:
+    """Return human-friendly label for 2D, 3D, or N-fold integration."""
+    prefix = "Definite" if is_definite else "Indefinite"
+    names = {2: "Double", 3: "Triple", 4: "Quadruple"}
+    kind = names.get(order, f"{order}-Fold")
+    return f"{prefix} {kind} Integration"
+
+
 def classify_problem(problem: ParsedProblem) -> ProblemClassification:
     """Determine what kind of math problem the user entered."""
     has_square = _detect_square(problem)
 
-    if problem.operation == "double_integrate":
-        label = (
-            "Definite Double Integration"
-            if problem.double_limits is not None
-            else "Indefinite Double Integration"
-        )
+    if problem.operation in {"double_integrate", "multi_integrate"}:
+        order = max(2, problem.integral_order)
+        is_definite = problem.multi_limits is not None or problem.double_limits is not None
+        category = "double_integral" if order == 2 else "multi_integral"
         return ProblemClassification(
-            category="double_integral",
-            label=label,
+            category=category,
+            label=_multi_integral_label(order, is_definite),
             has_square=has_square,
         )
 

@@ -40,26 +40,29 @@ def solve_text(user_input: str) -> str:
     for index, step in enumerate(explanation.steps, start=1):
         lines.append(f"  {index}. {step}")
 
-    if result.category == "double_integral":
-        inner_var = result.extra["inner_var"]
-        outer_var = result.extra["outer_var"]
-        if result.extra["inner_limits"] is None:
+    if result.category in {"double_integral", "multi_integral"}:
+        axes = result.extra["axes"]
+        limits_list = result.extra["limits_list"]
+        diffs_str = " ".join(f"d{v}" for v in axes)
+        if limits_list is None:
             if not result.extra["has_closed_form"]:
                 lines.append(
                     f"Answer   : No elementary closed form ({format_math(result.answer)})"
                 )
             else:
+                sym = "∬" if len(axes) == 2 else ("∭" if len(axes) == 3 else f"∫^{len(axes)}")
                 lines.append(
-                    f"Answer   : ∬ ({format_math(problem.lhs)}) d{inner_var} d{outer_var} = {format_math(result.answer)}"
+                    f"Answer   : {sym} ({format_math(problem.lhs)}) {diffs_str} = {format_math(result.answer)}"
                 )
         else:
-            l1, u1 = result.extra["inner_limits"]
-            l2, u2 = result.extra["outer_limits"]
+            bounds_prefix = " ".join(
+                f"∫[{format_math(lo)}..{format_math(hi)}]"
+                for lo, hi in reversed(limits_list)
+            )
             approx = format_approx(result.answer)
             approx_str = f"  ({approx})" if approx else ""
             lines.append(
-                f"Answer   : ∫[{format_math(l2)}..{format_math(u2)}] ∫[{format_math(l1)}..{format_math(u1)}] "
-                f"({format_math(problem.lhs)}) d{inner_var} d{outer_var} = {format_math(result.answer)}{approx_str}"
+                f"Answer   : {bounds_prefix} ({format_math(problem.lhs)}) {diffs_str} = {format_math(result.answer)}{approx_str}"
             )
     elif result.category == "integral":
         var = result.extra["variable"]
