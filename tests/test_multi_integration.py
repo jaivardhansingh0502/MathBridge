@@ -105,3 +105,151 @@ def test_circular_3d_bounds_rejected() -> None:
     with pytest.raises(ValueError, match="circularly"):
         problem = parse_math_input("triple integrate 1 from x = 0 to y, y = 0 to z, z = 0 to x")
         solve_basic_problem(problem, classify_problem(problem))
+
+
+def _m1_indefinite_3d_and_4d() -> list[tuple[str, str]]:
+    """40 indefinite 3D and 4D multiple integrals."""
+    cases: list[tuple[str, str]] = []
+    for k in range(1, 41):
+        a = (k % 4) + 1
+        b = ((k + 1) % 3) + 1
+        mode = k % 4
+        if mode == 0:
+            cases.append((f"triple integrate {a}x^{b}*y*z^{((k % 3) + 1)}", "Indefinite Triple Integration"))
+        elif mode == 1:
+            cases.append((f"integrate {a}x*sin({b}y)*cos(z) dx dy dz", "Indefinite Triple Integration"))
+        elif mode == 2:
+            cases.append((f"triple integrate e^({a}x + {b}y + z)", "Indefinite Triple Integration"))
+        else:
+            cases.append((f"quadruple integrate {a}x^{b}*y*z*w", "Indefinite Quadruple Integration"))
+    return cases
+
+
+def _m2_3d_rectangular_boxes() -> list[tuple[str, str]]:
+    """40 definite 3D box integrals over polynomials, trig, and exponentials."""
+    cases: list[tuple[str, str]] = []
+    for k in range(1, 41):
+        a = (k % 4) + 1
+        b = ((k + 1) % 3) + 1
+        c = ((k + 2) % 3) + 1
+        if k % 2 == 0:
+            cases.append(
+                (
+                    f"triple integrate {a}x^2 + {b}y + {c}z from x = 0 to {b}, y = 0 to {c}, z = 0 to {a}",
+                    "Definite Triple Integration",
+                )
+            )
+        else:
+            cases.append(
+                (
+                    f"triple integrate sin({a}x)*cos({b}y)*e^(z) from x = 0 to pi/{a}, y = 0 to pi/{2 * b}, z = 0 to 1",
+                    "Definite Triple Integration",
+                )
+            )
+    return cases
+
+
+def _m3_tetrahedral_and_wedge_regions() -> list[tuple[str, str]]:
+    """40 definite 3D integrals over tetrahedral and wedge variable-bound regions."""
+    cases: list[tuple[str, str]] = []
+    for k in range(1, 41):
+        a = (k % 3) + 1
+        c = (k % 5) + 1
+        if k % 2 == 0:
+            cases.append(
+                (
+                    f"triple integrate {c}x*y*z from x = 0 to {a}, y = 0 to {a} - x, z = 0 to {a} - x - y",
+                    "Definite Triple Integration",
+                )
+            )
+        else:
+            cases.append(
+                (
+                    f"triple integrate {c}x + y*z from x = 0 to {a}, y = 0 to {a}*x, z = 0 to x + y",
+                    "Definite Triple Integration",
+                )
+            )
+    return cases
+
+
+def _m4_paraboloid_and_curved_regions() -> list[tuple[str, str]]:
+    """40 definite 3D integrals over curved radical & parabolic boundaries."""
+    cases: list[tuple[str, str]] = []
+    for k in range(1, 41):
+        r = (k % 3) + 1
+        c = ((k + 1) % 4) + 1
+        if k % 2 == 0:
+            cases.append(
+                (
+                    f"triple integrate {c} from x = -{r} to {r}, y = -sqrt({r}^2 - x^2) to sqrt({r}^2 - x^2), z = 0 to {r}^2 - x^2 - y^2",
+                    "Definite Triple Integration",
+                )
+            )
+        else:
+            cases.append(
+                (
+                    f"triple integrate {c}*z from x = 0 to {r}, y = 0 to {r}, z = 0 to x*y",
+                    "Definite Triple Integration",
+                )
+            )
+    return cases
+
+
+def _m5_4d_5d_and_auto_reordered() -> list[tuple[str, str]]:
+    """40 quadruple, 5-fold, and reversed-order auto-sorted 3D/4D integrals."""
+    cases: list[tuple[str, str]] = []
+    for k in range(1, 41):
+        a = (k % 4) + 1
+        b = ((k + 1) % 3) + 1
+        mode = k % 4
+        if mode == 0:
+            cases.append(
+                (
+                    f"quadruple integrate {a}x*y*z*w from x = 0 to 1, y = 0 to {b}, z = 0 to 1, w = 0 to 2",
+                    "Definite Quadruple Integration",
+                )
+            )
+        elif mode == 1:
+            cases.append(
+                (
+                    f"quadruple integrate {a} from x = 0 to 1, y = 0 to 1 - x, z = 0 to 1 - x - y, w = 0 to 1 - x - y - z",
+                    "Definite Quadruple Integration",
+                )
+            )
+        elif mode == 2:
+            cases.append(
+                (
+                    f"multiple integrate {a}*x + {b} from x = 0 to 1, y = 0 to 2, z = 0 to 1, u = 0 to 2, v = 0 to 1",
+                    "Definite 5-Fold Integration",
+                )
+            )
+        else:
+            cases.append(
+                (
+                    f"triple integrate {a}x*y from z = 0 to {b} - x - y, y = 0 to {b} - x, x = 0 to {b}",
+                    "Definite Triple Integration",
+                )
+            )
+    return cases
+
+
+ALL_200_MULTI_CASES = (
+    _m1_indefinite_3d_and_4d()
+    + _m2_3d_rectangular_boxes()
+    + _m3_tetrahedral_and_wedge_regions()
+    + _m4_paraboloid_and_curved_regions()
+    + _m5_4d_5d_and_auto_reordered()
+)
+
+
+def test_multi_integration_suite_has_200_extra_cases() -> None:
+    assert len(ALL_200_MULTI_CASES) == 200
+
+
+@pytest.mark.parametrize("raw_input,expected_label", ALL_200_MULTI_CASES)
+def test_200_triple_and_multi_integration_cases(raw_input: str, expected_label: str) -> None:
+    _, cls, res, exp_steps, ok = _solve_multi(raw_input)
+    assert cls.label == expected_label
+    assert res.extra["has_closed_form"] is True
+    assert exp_steps.steps
+    assert ok is True

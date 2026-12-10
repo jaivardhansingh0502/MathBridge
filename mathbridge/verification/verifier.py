@@ -80,7 +80,7 @@ def _verify_stages_1d(problem: ParsedProblem, result: SolveResult) -> bool:
         lo, hi = limits_list[idx]
         lo_val = complex(N(lo.subs(sample_env)))
         hi_val = complex(N(hi.subs(sample_env)))
-        sample_env[var] = (lo_val + hi_val) / 2
+        sample_env[var] = 0.37 * lo_val + 0.63 * hi_val
 
     prev_expr = problem.lhs
     with mpmath.workdps(8):
@@ -113,7 +113,7 @@ def _verify_multi_definite_numerically(problem: ParsedProblem, result: SolveResu
     if outer_lo.free_symbols or outer_hi.free_symbols:
         return bool(result.extra["has_closed_form"])
 
-    if len(axes) >= 4:
+    if len(axes) >= 3 and result.extra["has_closed_form"]:
         try:
             return _verify_stages_1d(problem, result)
         except Exception:
