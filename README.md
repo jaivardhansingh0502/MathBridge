@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)
 ![SymPy](https://img.shields.io/badge/Engine-SymPy-3B5526)
-![Tests](https://img.shields.io/badge/Tests-1%2C658%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-2%2C159%20passing-brightgreen)
 ![Milestone](https://img.shields.io/badge/Status-Milestone%201%20Complete%20(v0.1)-brightgreen)
 
 </div>
@@ -121,11 +121,11 @@ MathBridge/
 │   ├── solver/                  # Symbolic solving engine (SymPy + textbook cancellation)
 │   ├── steps/                   # Step-by-step tutor + Unicode math formatter
 │   └── verification/            # Independent substitution, quadrature & finite-difference checks
-├── tests/                       # 1,658 automated pytest cases
+├── tests/                       # 2,159 automated pytest cases
 └── requirements.txt             # Minimal Python dependencies (sympy, pytest)
 ```
 
-### Automated Test Suite (`1,658 passing`)
+### Automated Test Suite (`2,159 passing`)
 
 | Test File | Scope | Cases |
 | :--- | :--- | :--- |
@@ -134,7 +134,8 @@ MathBridge/
 | `tests/test_200_partial_differentiation.py` | Single partials, 2D/3D gradients, trig/exp/log & mixed partials | 201 |
 | `tests/test_600_integration.py` | 12 textbook calculus families (indefinite & definite) | 601 |
 | `tests/test_integration.py` | Core, special-function, definite & 100 user benchmark integration cases | 111 |
-| `tests/test_double_integration.py` | Indefinite, rectangular & variable-bound 2D double integrals | 9 |
+| `tests/test_500_double_integration.py` | 10 tiers of indefinite, rectangular & variable-bound 2D double integrals | 501 |
+| `tests/test_double_integration.py` | Core indefinite, rectangular, circular & validation double integral tests | 9 |
 | `tests/test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_setup.py` | Core unit, formatting, validation & edge-case tests | 34 |
 
 ---
@@ -176,7 +177,7 @@ python -m pytest
   - Modular architecture (`parser → classifier → solver → steps → verification`)
   - Algebra, systems of equations, degree-aware polynomials & Unicode formatting
   - Differentiation, partial differentiation, indefinite & definite integration
-  - **1,658 passing automated tests** (including double integration)
+  - **2,159 passing automated tests** (including 500+ double integration cases)
 - [ ] **Milestone 2:** Handwriting Recognition (image preprocessing + math OCR / LaTeX)
 - [ ] **Milestone 3:** End-to-End Pipeline (Image → Recognition → Solver → Verification)
 - [ ] **Milestone 4:** FastAPI Backend & Structured JSON API
