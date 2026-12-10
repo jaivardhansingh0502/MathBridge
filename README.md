@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)
 ![SymPy](https://img.shields.io/badge/Engine-SymPy-3B5526)
-![Tests](https://img.shields.io/badge/Tests-2%2C585%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-2%2C586%20passing-brightgreen)
 ![Milestone](https://img.shields.io/badge/Status-Milestone%201%20Complete%20(v0.1)-brightgreen)
 
 </div>
@@ -128,11 +128,11 @@ MathBridge/
 │   ├── graphing/                # 2D Matplotlib function plotting & PNG export
 │   ├── steps/                   # Step-by-step tutor + Unicode math formatter
 │   └── verification/            # Independent substitution, quadrature & finite-difference checks
-├── tests/                       # 2,585 automated pytest cases
+├── tests/                       # 2,586 automated pytest cases
 └── requirements.txt             # Minimal Python dependencies (sympy, pytest, matplotlib)
 ```
 
-### Automated Test Suite (`2,585 passing`)
+### Automated Test Suite (`2,586 passing`)
 
 | Test File | Scope | Cases |
 | :--- | :--- | :--- |
@@ -145,7 +145,7 @@ MathBridge/
 | `tests/test_double_integration.py` | Core indefinite, rectangular, circular & validation double integral tests | 9 |
 | `tests/test_multi_integration.py` | 200+ triple, quadruple, 5-fold, tetrahedral & paraboloid volume tests | 210 |
 | `tests/test_matrix.py` | 200+ random float & symbolic matrix tests (`det`, `inv`, `rref`, `eigen`, `Ax = b`) | 211 |
-| `tests/test_graphing.py` | 2D single/multi-curve plots, domain gaps, asymptotes & PNG verification | 5 |
+| `tests/test_graphing.py` | 2D single/multi-curve plots, domain gaps, asymptotes & PNG verification | 6 |
 | `tests/test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_setup.py` | Core unit, formatting, validation & edge-case tests | 34 |
 
 ---

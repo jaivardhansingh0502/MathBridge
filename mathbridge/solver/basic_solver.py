@@ -205,7 +205,13 @@ def solve_basic_problem(
 
         var = problem.variables[0] if problem.variables else Symbol("x")
         x_min, x_max = problem.graph_bounds
-        plot_data = plot_expressions(problem.graph_exprs, var, x_min, x_max)
+        plot_data = plot_expressions(
+            problem.graph_exprs,
+            var,
+            x_min,
+            x_max,
+            bounds_explicit=problem.graph_bounds_explicit,
+        )
         return SolveResult(
             category="graph",
             label=classification.label,

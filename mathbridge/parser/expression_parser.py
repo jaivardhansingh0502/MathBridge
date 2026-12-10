@@ -55,6 +55,7 @@ class ParsedProblem:
     matrix_rhs: Any = None
     graph_exprs: tuple[Expr, ...] = ()
     graph_bounds: tuple[float, float] = (-10.0, 10.0)
+    graph_bounds_explicit: bool = False
 
 
 _POWER_FUNCTIONS = (
@@ -415,6 +416,7 @@ def _parse_graph_command(text: str) -> ParsedProblem | None:
         operation="graph",
         graph_exprs=tuple(parsed_curves),
         graph_bounds=(x_min, x_max),
+        graph_bounds_explicit=bool(bounds_match),
     )
 
 

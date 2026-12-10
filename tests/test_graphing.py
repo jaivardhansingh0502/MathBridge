@@ -59,3 +59,22 @@ def test_graph_validation_errors(monkeypatch, tmp_path: Path) -> None:
         parse_math_input("plot x + y")
     with pytest.raises(ValueError, match="both bounds"):
         parse_math_input("plot x^2 from 0")
+
+
+def test_steep_polynomial_auto_frames_roots_without_cutoff(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("MATHBRIDGE_GRAPH_DIR", str(tmp_path))
+    problem = parse_math_input("plot x^6 - 5x^4 + 4x^2")
+    classification = classify_problem(problem)
+    result = solve_basic_problem(problem, classification)
+
+    x_min, x_max = result.extra["x_range"]
+    assert -3.5 <= x_min <= -2.0
+    assert 2.0 <= x_max <= 3.5
+    assert result.extra["curves"][0]["points"] == 2400
+    assert verify_solution(problem, result) is True
+
+    # Explicit wide range also renders all 2400 points without 150-cap truncation.
+    wide_problem = parse_math_input("plot x^6 - 5x^4 + 4x^2 from -5 to 5")
+    wide_res = solve_basic_problem(wide_problem, classify_problem(wide_problem))
+    assert wide_res.extra["curves"][0]["points"] == 2400
+    assert verify_solution(wide_problem, wide_res) is True

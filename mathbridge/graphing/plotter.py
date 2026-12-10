@@ -14,15 +14,53 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import numpy as np
-from sympy import Expr, Symbol, lambdify
+from sympy import Expr, Poly, Symbol, diff, lambdify, real_roots
 
 from mathbridge.steps.formatter import format_math
 
 
+def _polynomial_features(expr: Expr, var: Symbol) -> tuple[list[float], list[float]]:
+    """Return real root x-values and local extremum y-values for polynomials (deg >= 2)."""
+    try:
+        poly = Poly(expr, var)
+        if poly.degree() < 2:
+            return [], []
+        roots_x = [float(r.evalf()) for r in real_roots(poly)]
+        crit_poly = Poly(diff(expr, var), var)
+        crit_x = [float(r.evalf()) for r in real_roots(crit_poly)]
+        crit_y = [float(expr.subs(var, cx).evalf()) for cx in crit_x]
+        return roots_x + crit_x, crit_y
+    except Exception:
+        return [], []
+
+
+def _auto_x_range(
+    expressions: tuple[Expr, ...],
+    var: Symbol,
+    default_min: float,
+    default_max: float,
+) -> tuple[float, float, list[float]]:
+    """Choose a readable x-range centered on polynomial roots/extrema when bounds aren't explicit."""
+    all_x: list[float] = []
+    all_crit_y: list[float] = []
+    for expr in expressions:
+        xs, ys = _polynomial_features(expr, var)
+        all_x.extend(xs)
+        all_crit_y.extend(ys)
+
+    if not all_x:
+        return default_min, default_max, []
+
+    lo, hi = min(all_x), max(all_x)
+    span = max(hi - lo, 2.0)
+    pad = max(0.5, 0.18 * span)
+    return round(lo - pad, 3), round(hi + pad, 3), all_crit_y
+
+
 def _sample_expression(expr: Expr, var: Symbol, x_vals: np.ndarray) -> np.ndarray:
-    """Evaluate a SymPy expression across x_vals, masking complex values and asymptotes."""
+    """Evaluate a SymPy expression across x_vals, masking complex values and true asymptotes."""
     fn = lambdify(var, expr, modules=["numpy"])
-    y_vals = np.full_like(x_vals, np.nan, dtype=float)
+    raw_y = np.full_like(x_vals, np.nan, dtype=float)
 
     for idx, x_val in enumerate(x_vals):
         try:
@@ -34,24 +72,46 @@ def _sample_expression(expr: Expr, var: Symbol, x_vals: np.ndarray) -> np.ndarra
                 val = float(np.real(raw))
             else:
                 val = float(raw)
-            if np.isfinite(val):
-                y_vals[idx] = val
+            if np.isfinite(val) and abs(val) < 1e8:
+                raw_y[idx] = val
         except Exception:
             continue
 
-    # Break lines across large vertical jumps (e.g. tan(x), 1/x asymptotes).
-    for idx in range(1, len(y_vals)):
-        if np.isfinite(y_vals[idx]) and np.isfinite(y_vals[idx - 1]):
-            if abs(y_vals[idx] - y_vals[idx - 1]) > 25.0 or abs(y_vals[idx]) > 150.0:
-                y_vals[idx] = np.nan
-    return y_vals
+    plot_y = raw_y.copy()
+    finite = raw_y[np.isfinite(raw_y)]
+    if finite.size == 0:
+        return plot_y
+
+    scale = max(1.0, float(np.percentile(np.abs(finite), 85)))
+    jump_threshold = max(20.0, 4.0 * scale)
+
+    # Break lines only at true vertical asymptote sign flips (never truncate smooth steep curves).
+    for idx in range(1, len(raw_y)):
+        y_prev, y_curr = raw_y[idx - 1], raw_y[idx]
+        if np.isfinite(y_prev) and np.isfinite(y_curr):
+            if y_prev * y_curr < 0 and abs(y_curr - y_prev) > jump_threshold:
+                plot_y[idx] = np.nan
+    return plot_y
 
 
-def _compute_y_limits(all_y: list[np.ndarray]) -> tuple[float, float]:
-    """Choose readable y-axis bounds ignoring extreme asymptote spikes."""
+def _compute_y_limits(
+    all_y: list[np.ndarray],
+    crit_y: list[float],
+) -> tuple[float, float]:
+    """Choose readable y-axis bounds so interior bumps aren't squashed by asymptotes or steep tails."""
     finite = np.concatenate([y[np.isfinite(y)] for y in all_y if np.any(np.isfinite(y))])
     if finite.size == 0:
         return -10.0, 10.0
+
+    y_min_all, y_max_all = float(np.min(finite)), float(np.max(finite))
+
+    # If polynomial extrema are much smaller than tail blowup, frame around the extrema cleanly.
+    if crit_y:
+        c_low, c_high = min(crit_y + [0.0]), max(crit_y + [0.0])
+        c_span = max(c_high - c_low, 2.0)
+        if (y_max_all - y_min_all) > 10.0 * c_span:
+            return c_low - 0.5 * c_span, c_high + 1.5 * c_span
+
     low = float(np.percentile(finite, 2))
     high = float(np.percentile(finite, 98))
     if low == high:
@@ -80,12 +140,17 @@ def plot_expressions(
     x_min: float,
     x_max: float,
     output_path: Path | None = None,
+    bounds_explicit: bool = False,
 ) -> dict[str, Any]:
     """Plot one or more 1-variable expressions over [x_min, x_max] and save as PNG."""
     if x_min >= x_max:
         raise ValueError(f"Graph lower bound ({x_min}) must be less than upper bound ({x_max}).")
 
-    x_vals = np.linspace(x_min, x_max, 600)
+    crit_y: list[float] = []
+    if not bounds_explicit:
+        x_min, x_max, crit_y = _auto_x_range(expressions, var, x_min, x_max)
+
+    x_vals = np.linspace(x_min, x_max, 2400)
     sampled_curves = [_sample_expression(expr, var, x_vals) for expr in expressions]
     total_points = sum(int(np.sum(np.isfinite(y))) for y in sampled_curves)
     if total_points == 0:
@@ -120,7 +185,7 @@ def plot_expressions(
             }
         )
 
-    y_low, y_high = _compute_y_limits(sampled_curves)
+    y_low, y_high = _compute_y_limits(sampled_curves, crit_y if not bounds_explicit else [])
     ax.set_xlim(x_min, x_max)
     ax.set_ylim(y_low, y_high)
     ax.set_xlabel(str(var))
