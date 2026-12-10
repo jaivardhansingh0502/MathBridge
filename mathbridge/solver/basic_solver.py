@@ -199,7 +199,20 @@ def solve_basic_problem(
     problem: ParsedProblem,
     classification: ProblemClassification,
 ) -> SolveResult:
-    """Solve a matrix op, multiple integral, integral, partial/derivative, system, equation, or expression."""
+    """Solve a graph, matrix op, multiple integral, integral, partial/derivative, system, equation, or expression."""
+    if classification.category == "graph":
+        from mathbridge.graphing.plotter import plot_expressions
+
+        var = problem.variables[0] if problem.variables else Symbol("x")
+        x_min, x_max = problem.graph_bounds
+        plot_data = plot_expressions(problem.graph_exprs, var, x_min, x_max)
+        return SolveResult(
+            category="graph",
+            label=classification.label,
+            answer=plot_data["image_path"],
+            extra=plot_data,
+        )
+
     if classification.category == "matrix":
         from mathbridge.solver.matrix_solver import solve_matrix_problem
 

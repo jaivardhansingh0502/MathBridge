@@ -11,7 +11,7 @@ from mathbridge.parser.expression_parser import ParsedProblem
 class ProblemClassification:
     """Detected category and metadata for a parsed problem."""
 
-    category: str  # "matrix" | "multi_integral" | "double_integral" | "integral" | "partial_derivative" | "derivative" | "system" | "equation" | "equality_check" | "expression"
+    category: str  # "graph" | "matrix" | "multi_integral" | "double_integral" | "integral" | "partial_derivative" | "derivative" | "system" | "equation" | "equality_check" | "expression"
     label: str
     has_square: bool
 
@@ -94,6 +94,18 @@ _MATRIX_LABELS = {
 
 def classify_problem(problem: ParsedProblem) -> ProblemClassification:
     """Determine what kind of math problem the user entered."""
+    if problem.operation == "graph":
+        label = (
+            "2D Multi-Curve Graph"
+            if len(problem.graph_exprs) > 1
+            else "2D Function Graph"
+        )
+        return ProblemClassification(
+            category="graph",
+            label=label,
+            has_square=False,
+        )
+
     if problem.operation == "matrix":
         label = _MATRIX_LABELS.get(problem.matrix_op or "inspect", "Matrix Operation")
         return ProblemClassification(

@@ -1,5 +1,7 @@
 """Application entry point for MathBridge AI (Terminal Platform v0.1)."""
 
+import os
+import subprocess
 import sys
 
 from sympy import MatrixBase, Mul, Pow, simplify
@@ -40,7 +42,11 @@ def solve_text(user_input: str) -> str:
     for index, step in enumerate(explanation.steps, start=1):
         lines.append(f"  {index}. {step}")
 
-    if result.category == "matrix":
+    if result.category == "graph":
+        x_min, x_max = result.extra["x_range"]
+        lines.append(f"Range    : [{x_min:g}, {x_max:g}]")
+        lines.append(f"Saved    : {result.answer}")
+    elif result.category == "matrix":
         op = result.extra["op"]
         if op == "eigenvalues":
             eigs = ",  ".join(
@@ -184,6 +190,23 @@ def solve_text(user_input: str) -> str:
     return "\n".join(lines)
 
 
+def _open_image_if_interactive(output_text: str) -> None:
+    """Open generated graph PNG automatically when running interactively in a terminal."""
+    if not sys.stdin.isatty():
+        return
+    for line in output_text.splitlines():
+        if line.startswith("Saved    : "):
+            path = line.split("Saved    : ", 1)[1].strip()
+            try:
+                if sys.platform == "win32":
+                    os.startfile(path)  # type: ignore[attr-defined]
+                elif sys.platform == "darwin":
+                    subprocess.Popen(["open", path])
+            except Exception:
+                pass
+            break
+
+
 def main() -> None:
     """Start the interactive terminal loop."""
     if hasattr(sys.stdout, "reconfigure"):
@@ -191,7 +214,7 @@ def main() -> None:
 
     print("MathBridge AI — Terminal Math Platform (type 'exit' to quit)")
     print(
-        "Examples: x^2 + 5x + 6 = 0  |  xy = 6, x + y = 5  |  diff x^3 * sin(x)  |  integrate x*cos(x)\n"
+        "Examples: x^2 + 5x + 6 = 0  |  diff x^3 * sin(x)  |  integrate x*cos(x)  |  plot sin(x)\n"
     )
 
     while True:
@@ -208,7 +231,9 @@ def main() -> None:
             continue
 
         try:
-            print(solve_text(user_input))
+            rendered = solve_text(user_input)
+            print(rendered)
+            _open_image_if_interactive(rendered)
         except ValueError as err:
             print(f"Error: {err}")
         print()

@@ -627,12 +627,32 @@ def _matrix_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanatio
     return StepExplanation(method="Matrix Property Inspection", steps=steps)
 
 
+def _graph_steps(result: SolveResult) -> StepExplanation:
+    """Generate readable summary steps for a 2D function graph."""
+    x_min, x_max = result.extra["x_range"]
+    var = result.extra["variable"]
+    curves = result.extra["curves"]
+    steps = [
+        f"Sample {len(curves)} curve(s) across {var} ∈ [{x_min:g}, {x_max:g}] (600 points).",
+    ]
+    for idx, curve in enumerate(curves, start=1):
+        details = [f"y ∈ [{curve['min_y']}, {curve['max_y']}]"]
+        if curve["y_intercept"] is not None:
+            details.append(f"y-intercept = {curve['y_intercept']}")
+        steps.append(f"Curve {idx}: y = {curve['label']}  ({', '.join(details)})")
+    steps.append(f"Saved PNG plot: {result.answer}")
+    return StepExplanation(method="2D Function Sampling & Plot (Matplotlib)", steps=steps)
+
+
 def generate_steps(
     problem: ParsedProblem,
     classification: ProblemClassification,
     result: SolveResult,
 ) -> StepExplanation:
     """Build step-by-step explanations for a solved problem without inventing unsupported steps."""
+    if result.category == "graph":
+        return _graph_steps(result)
+
     if result.category == "matrix":
         return _matrix_steps(problem, result)
 

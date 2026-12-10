@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from sympy import E, Expr, Pow, Symbol, acos, asin, atan, csc, nan, oo, pi, zoo
+from sympy import E, Expr, N, Pow, Symbol, acos, asin, atan, csc, nan, oo, pi, zoo
 from sympy.parsing.sympy_parser import (
     convert_xor,
     implicit_multiplication_application,
@@ -53,6 +53,8 @@ class ParsedProblem:
     integral_order: int = 1
     matrix_op: Optional[str] = None
     matrix_rhs: Any = None
+    graph_exprs: tuple[Expr, ...] = ()
+    graph_bounds: tuple[float, float] = (-10.0, 10.0)
 
 
 _POWER_FUNCTIONS = (
@@ -360,11 +362,71 @@ def _extract_command(
     return "auto", text, (), None, None, 1
 
 
+def _parse_graph_command(text: str) -> ParsedProblem | None:
+    """Parse 'plot ...', 'graph ...', or 'draw ...' with optional 'from a to b'."""
+    graph_match = re.match(r"^(?:plot|graph|draw)\s+(.+)$", text.strip(), flags=re.IGNORECASE)
+    if not graph_match:
+        return None
+
+    body = graph_match.group(1).strip()
+    x_min, x_max = -10.0, 10.0
+    bounds_match = re.match(r"^(.+?)\s+from\s+(.+?)\s+to\s+(.+)$", body, flags=re.IGNORECASE)
+    if bounds_match:
+        body = bounds_match.group(1).strip()
+        try:
+            x_min = float(complex(N(_parse_side(bounds_match.group(2)))).real)
+            x_max = float(complex(N(_parse_side(bounds_match.group(3)))).real)
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError("Graph bounds must be real numbers (e.g. 'from -5 to 5').") from exc
+    elif re.search(r"\s+from\s+", body, flags=re.IGNORECASE):
+        raise ValueError("Graph range requires both bounds: 'from <min> to <max>'.")
+
+    if x_min >= x_max:
+        raise ValueError(f"Graph lower bound ({x_min}) must be less than upper bound ({x_max}).")
+
+    raw_curves = _split_top_level(body)
+    parsed_curves: list[Expr] = []
+    all_symbols: set[Symbol] = set()
+    for curve in raw_curves:
+        cleaned = re.sub(r"^(?:y|f\s*\(\s*[a-zA-Z]\s*\))\s*=\s*", "", curve.strip())
+        if "=" in cleaned:
+            raise ValueError("2D function graphing expects 'y = <expr>' or '<expr>' (not general equations).")
+        expr = _parse_side(cleaned)
+        parsed_curves.append(expr)
+        all_symbols |= set(expr.free_symbols)
+
+    if len(all_symbols) > 1:
+        raise ValueError(
+            "2D graphing supports single-variable expressions (e.g. 'plot sin(x)' or 'plot y = x^2 - 4')."
+        )
+
+    symbols = sorted(all_symbols, key=lambda sym: sym.name)
+    return ParsedProblem(
+        raw_input=text,
+        lhs=parsed_curves[0],
+        rhs=None,
+        equations=[],
+        variables=symbols,
+        has_equals=False,
+        has_power=any(expr.has(Pow) for expr in parsed_curves),
+        has_square=False,
+        operation="graph",
+        graph_exprs=tuple(parsed_curves),
+        graph_bounds=(x_min, x_max),
+    )
+
+
 def parse_math_input(raw_input: str) -> ParsedProblem:
-    """Parse an expression, matrix operation, calculus command, single equation, or system."""
+    """Parse an expression, graph/matrix/calculus command, single equation, or system."""
     text = raw_input.strip()
     if not text:
         raise ValueError("Please enter a mathematical expression or equation.")
+
+    graph_problem = _parse_graph_command(text)
+    if graph_problem is not None:
+        return graph_problem
 
     from mathbridge.parser.matrix_parser import looks_like_matrix_input, parse_matrix_command
 

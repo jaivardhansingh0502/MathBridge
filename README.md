@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)
 ![SymPy](https://img.shields.io/badge/Engine-SymPy-3B5526)
-![Tests](https://img.shields.io/badge/Tests-2%2C580%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-2%2C585%20passing-brightgreen)
 ![Milestone](https://img.shields.io/badge/Status-Milestone%201%20Complete%20(v0.1)-brightgreen)
 
 </div>
@@ -36,6 +36,7 @@
 | **Double Integration** | `double integrate x*y`, `double integrate x*y from x = 0 to y, y = 0 to 1` | Indefinite & definite iterated integrals, rectangular & variable-bound regions + 2D quadrature verification |
 | **Triple & Multiple Integration** | `triple integrate x*y*z`, `quadruple integrate x*y*z*w`, `integrate ... dx dy dz` | 3D, 4D & $N$-fold iterated integrals, auto-ordered variable regions & $O(N)$ / 3D quadrature verification |
 | **Matrices & Linear Algebra** | `det [[1, 2], [3, 4]]`, `inv [4, 7; 2, 6]`, `eigenvalues [[2, 1], [1, 2]]`, `solve [[2, 1], [1, 3]] * x = [[5], [5]]` | Determinant, inverse, transpose, RREF, rank, trace, eigenvalues/vectors, arithmetic & `Ax = b` systems |
+| **2D Function Graphing** | `plot sin(x)`, `graph y = x^2 - 4 from -5 to 5`, `plot sin(x), cos(x) from -pi to pi` | Single/multi-curve plots, asymptote/domain-gap handling, y-intercepts & PNG export |
 | **Clean Formatting** | `√`, `∛`, `²`, `³`, `≈` | Readable Unicode math output + decimal approximations for radical/complex roots |
 
 ---
@@ -111,6 +112,7 @@ Verified : True
 - **Double Integration:** `double integrate x*y` · `integrate x*sin(y) dx dy` · `double integrate 1 from x = 0 to 1, y = 0 to sqrt(1 - x^2)`
 - **Triple & Multiple Integration:** `triple integrate x*y*z` · `triple integrate x*y*z from x = 0 to 1, y = 0 to 1 - x, z = 0 to 1 - x - y` · `quadruple integrate x*y*z*w`
 - **Matrices:** `det [[1, 2], [3, 4]]` · `inv [4, 7; 2, 6]` · `rref [[1, 2, 3], [2, 4, 6]]` · `eigenvalues [[2, 1], [1, 2]]` · `solve [[2, 1], [1, 3]] * x = [[5], [5]]`
+- **2D Graphing:** `plot sin(x)` · `graph y = x^2 - 4 from -5 to 5` · `plot sin(x), cos(x) from -pi to pi`
 
 ---
 
@@ -123,13 +125,14 @@ MathBridge/
 │   ├── parser/                  # Expression & command parsing (SymPy transformations)
 │   ├── classifier/              # Problem type & polynomial degree detection
 │   ├── solver/                  # Symbolic solving engine (SymPy + textbook cancellation)
+│   ├── graphing/                # 2D Matplotlib function plotting & PNG export
 │   ├── steps/                   # Step-by-step tutor + Unicode math formatter
 │   └── verification/            # Independent substitution, quadrature & finite-difference checks
-├── tests/                       # 2,580 automated pytest cases
-└── requirements.txt             # Minimal Python dependencies (sympy, pytest)
+├── tests/                       # 2,585 automated pytest cases
+└── requirements.txt             # Minimal Python dependencies (sympy, pytest, matplotlib)
 ```
 
-### Automated Test Suite (`2,580 passing`)
+### Automated Test Suite (`2,585 passing`)
 
 | Test File | Scope | Cases |
 | :--- | :--- | :--- |
@@ -142,6 +145,7 @@ MathBridge/
 | `tests/test_double_integration.py` | Core indefinite, rectangular, circular & validation double integral tests | 9 |
 | `tests/test_multi_integration.py` | 200+ triple, quadruple, 5-fold, tetrahedral & paraboloid volume tests | 210 |
 | `tests/test_matrix.py` | 200+ random float & symbolic matrix tests (`det`, `inv`, `rref`, `eigen`, `Ax = b`) | 211 |
+| `tests/test_graphing.py` | 2D single/multi-curve plots, domain gaps, asymptotes & PNG verification | 5 |
 | `tests/test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_setup.py` | Core unit, formatting, validation & edge-case tests | 34 |
 
 ---
@@ -183,7 +187,7 @@ python -m pytest
   - Modular architecture (`parser → classifier → solver → steps → verification`)
   - Algebra, systems of equations, degree-aware polynomials & Unicode formatting
   - Differentiation, partial differentiation, indefinite & definite integration
-  - **2,580 passing automated tests** (including double, triple, N-fold & 200+ random matrix cases)
+  - **2,585 passing automated tests** (including double, triple, N-fold, 200+ matrix & 2D graphing)
 - [ ] **Milestone 2:** Handwriting Recognition (image preprocessing + math OCR / LaTeX)
 - [ ] **Milestone 3:** End-to-End Pipeline (Image → Recognition → Solver → Verification)
 - [ ] **Milestone 4:** FastAPI Backend & Structured JSON API

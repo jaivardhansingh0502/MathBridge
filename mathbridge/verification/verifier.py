@@ -246,8 +246,25 @@ def _verify_matrix(result: SolveResult) -> bool:
     return True
 
 
+def _verify_graph(result: SolveResult) -> bool:
+    """Verify the plotted PNG file exists, has valid PNG bytes, and contains plotted points."""
+    from pathlib import Path
+
+    path = Path(str(result.answer))
+    if not path.is_file() or result.extra.get("total_points", 0) <= 0:
+        return False
+    try:
+        header = path.read_bytes()[:8]
+        return header == b"\x89PNG\r\n\x1a\n"
+    except Exception:
+        return False
+
+
 def verify_solution(problem: ParsedProblem, result: SolveResult) -> bool:
     """Check whether the calculated answer satisfies the original problem."""
+    if result.category == "graph":
+        return _verify_graph(result)
+
     if result.category == "matrix":
         return _verify_matrix(result)
 
