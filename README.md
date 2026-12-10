@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)
 ![SymPy](https://img.shields.io/badge/Engine-SymPy-3B5526)
-![Tests](https://img.shields.io/badge/Tests-2%2C586%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-2%2C692%20passing-brightgreen)
 ![Milestone](https://img.shields.io/badge/Status-Milestone%201%20Complete%20(v0.1)-brightgreen)
 
 </div>
@@ -102,6 +102,21 @@ Verified : True
 
 ---
 
+## Sample Plotted Graphs (`docs/graphs/`)
+
+| Function | Rendered PNG |
+| :--- | :--- |
+| `plot x^6 - 5x^4 + 4x^2` | ![Steep Polynomial](docs/graphs/01_steep_polynomial.png) |
+| `plot sin(x), cos(x) from -2*pi to 2*pi` | ![Trig Multi-Curve](docs/graphs/02_trig_multi_curve.png) |
+| `plot sin(x), x - x^3/6 from -3 to 3` | ![Taylor Approximation](docs/graphs/03_taylor_approximation.png) |
+| `plot exp(-0.2*x)*cos(4*x) from 0 to 10` | ![Damped Oscillation](docs/graphs/04_damped_oscillation.png) |
+| `plot 1/(x^2 - 1) from -4 to 4` | ![Rational Asymptotes](docs/graphs/05_rational_asymptotes.png) |
+| `plot sin((x - 2)^(-1))` | ![Rapid Singularity](docs/graphs/06_rapid_singularity.png) |
+| `plot sqrt(25 - x^2), -sqrt(25 - x^2) from -5 to 5` | ![Circle Radicals](docs/graphs/07_circle_radicals.png) |
+| `plot e^x, ln(x) from 0.1 to 4` | ![Exponential and Log](docs/graphs/08_exp_and_ln.png) |
+
+---
+
 ## Command Cheatsheet
 
 - **Equations:** `2x + 4 = 10` · `x^2 + 5x + 6 = 0` · `x^3 + 3x^2 + 5x = 86`
@@ -120,6 +135,8 @@ Verified : True
 
 ```text
 MathBridge/
+├── docs/
+│   └── graphs/                  # Sample exported 2D graph PNG renders
 ├── mathbridge/
 │   ├── main.py                  # Interactive terminal CLI entry point
 │   ├── parser/                  # Expression & command parsing (SymPy transformations)
@@ -128,11 +145,11 @@ MathBridge/
 │   ├── graphing/                # 2D Matplotlib function plotting & PNG export
 │   ├── steps/                   # Step-by-step tutor + Unicode math formatter
 │   └── verification/            # Independent substitution, quadrature & finite-difference checks
-├── tests/                       # 2,586 automated pytest cases
+├── tests/                       # 2,692 automated pytest cases
 └── requirements.txt             # Minimal Python dependencies (sympy, pytest, matplotlib)
 ```
 
-### Automated Test Suite (`2,586 passing`)
+### Automated Test Suite (`2,692 passing`)
 
 | Test File | Scope | Cases |
 | :--- | :--- | :--- |
@@ -145,7 +162,7 @@ MathBridge/
 | `tests/test_double_integration.py` | Core indefinite, rectangular, circular & validation double integral tests | 9 |
 | `tests/test_multi_integration.py` | 200+ triple, quadruple, 5-fold, tetrahedral & paraboloid volume tests | 210 |
 | `tests/test_matrix.py` | 200+ random float & symbolic matrix tests (`det`, `inv`, `rref`, `eigen`, `Ax = b`) | 211 |
-| `tests/test_graphing.py` | 2D single/multi-curve plots, domain gaps, asymptotes & PNG verification | 6 |
+| `tests/test_graphing.py` | 2D single/multi-curve plots, domain gaps, asymptotes, validation & PNG verification | 112 |
 | `tests/test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_setup.py` | Core unit, formatting, validation & edge-case tests | 34 |
 
 ---
@@ -187,7 +204,7 @@ python -m pytest
   - Modular architecture (`parser → classifier → solver → steps → verification`)
   - Algebra, systems of equations, degree-aware polynomials & Unicode formatting
   - Differentiation, partial differentiation, indefinite & definite integration
-  - **2,585 passing automated tests** (including double, triple, N-fold, 200+ matrix & 2D graphing)
+  - **2,692 passing automated tests** (including double, triple, N-fold, 200+ matrix & 112 2D graphing cases)
 - [ ] **Milestone 2:** Handwriting Recognition (image preprocessing + math OCR / LaTeX)
 - [ ] **Milestone 3:** End-to-End Pipeline (Image → Recognition → Solver → Verification)
 - [ ] **Milestone 4:** FastAPI Backend & Structured JSON API

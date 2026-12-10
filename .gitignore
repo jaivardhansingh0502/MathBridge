@@ -222,5 +222,5 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Generated graph PNGs
-graphs/
+# Generated graph PNGs (root runtime folder only; docs/graphs/ is tracked)
+/graphs/
