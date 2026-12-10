@@ -16,6 +16,13 @@ class MathUnicodePrinter(StrPrinter):
     def _print_Pi(self, expr) -> str:
         return "π"
 
+    def _print_Float(self, expr) -> str:
+        text = super()._print_Float(expr)
+        if "." in text and "e" not in text.lower():
+            trimmed = text.rstrip("0").rstrip(".")
+            return trimmed if trimmed else "0"
+        return text
+
     def _print_Pow(self, expr: Pow, rational: bool = False) -> str:
         if expr.exp == Rational(1, 2):
             inner = self._print(expr.base)

@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)
 ![SymPy](https://img.shields.io/badge/Engine-SymPy-3B5526)
-![Tests](https://img.shields.io/badge/Tests-2%2C378%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-2%2C379%20passing-brightgreen)
 ![Milestone](https://img.shields.io/badge/Status-Milestone%201%20Complete%20(v0.1)-brightgreen)
 
 </div>
@@ -125,11 +125,11 @@ MathBridge/
 │   ├── solver/                  # Symbolic solving engine (SymPy + textbook cancellation)
 │   ├── steps/                   # Step-by-step tutor + Unicode math formatter
 │   └── verification/            # Independent substitution, quadrature & finite-difference checks
-├── tests/                       # 2,378 automated pytest cases
+├── tests/                       # 2,379 automated pytest cases
 └── requirements.txt             # Minimal Python dependencies (sympy, pytest)
 ```
 
-### Automated Test Suite (`2,378 passing`)
+### Automated Test Suite (`2,379 passing`)
 
 | Test File | Scope | Cases |
 | :--- | :--- | :--- |
@@ -141,7 +141,7 @@ MathBridge/
 | `tests/test_500_double_integration.py` | 10 tiers of indefinite, rectangular & variable-bound 2D double integrals | 501 |
 | `tests/test_double_integration.py` | Core indefinite, rectangular, circular & validation double integral tests | 9 |
 | `tests/test_multi_integration.py` | 200+ triple, quadruple, 5-fold, tetrahedral & paraboloid volume tests | 210 |
-| `tests/test_matrix.py` | Determinant, inverse, transpose, RREF, rank, trace, eigen, arithmetic & `Ax = b` | 9 |
+| `tests/test_matrix.py` | Determinant, inverse, transpose, RREF, rank, trace, eigen, arithmetic & `Ax = b` | 10 |
 | `tests/test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_setup.py` | Core unit, formatting, validation & edge-case tests | 34 |
 
 ---
@@ -183,7 +183,7 @@ python -m pytest
   - Modular architecture (`parser → classifier → solver → steps → verification`)
   - Algebra, systems of equations, degree-aware polynomials & Unicode formatting
   - Differentiation, partial differentiation, indefinite & definite integration
-  - **2,378 passing automated tests** (including double, triple, N-fold & matrix algebra)
+  - **2,379 passing automated tests** (including double, triple, N-fold & matrix algebra)
 - [ ] **Milestone 2:** Handwriting Recognition (image preprocessing + math OCR / LaTeX)
 - [ ] **Milestone 3:** End-to-End Pipeline (Image → Recognition → Solver → Verification)
 - [ ] **Milestone 4:** FastAPI Backend & Structured JSON API

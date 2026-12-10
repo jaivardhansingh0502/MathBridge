@@ -113,3 +113,16 @@ def test_bare_matrix_inspection_and_cli_box() -> None:
 def test_non_square_det_rejected() -> None:
     with pytest.raises(ValueError, match="square matrix"):
         _solve_matrix("det [[1, 2, 3], [4, 5, 6]]")
+
+
+def test_large_floating_point_matrix_eigenvalues_verified() -> None:
+    output = solve_text("eigenvalues [[123.134,134.12434],[124451234.43,64465.5445]]")
+    assert "Detected : Matrix Eigenvalues" in output
+    assert "Verified : True" in output
+    assert "123.134000" not in output
+
+    _, _, _, _, ok_inv = _solve_matrix("inv [[1.5, 2.25], [3.1, 4.7]]")
+    assert ok_inv is True
+
+    _, _, _, _, ok_lin = _solve_matrix("solve [[2.5, 1.2], [1.1, 3.4]] * x = [[5.5], [4.2]]")
+    assert ok_lin is True

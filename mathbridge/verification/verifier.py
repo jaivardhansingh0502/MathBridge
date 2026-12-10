@@ -1,6 +1,6 @@
 """Verify solved answers independently using SymPy substitution and finite differences."""
 
-from sympy import Integral, MatrixBase, N, diff, exp, exp_polar, eye, lambdify, simplify, zeros
+from sympy import Float, Integral, MatrixBase, N, diff, exp, exp_polar, eye, lambdify, simplify
 
 from mathbridge.parser.expression_parser import ParsedProblem
 from mathbridge.solver.basic_solver import SolveResult
@@ -157,28 +157,77 @@ def _verify_multi_definite_numerically(problem: ParsedProblem, result: SolveResu
         return bool(result.extra["has_closed_form"])
 
 
+def _scalar_near_zero(expr, scale: float = 1.0) -> bool:
+    """Check if a scalar SymPy expression is symbolically 0 (or within float tolerance)."""
+    if not expr.has(Float):
+        return simplify(expr) == 0
+    if expr.free_symbols:
+        return simplify(expr) == 0
+    try:
+        tol = max(1e-6, 1e-6 * float(scale))
+        return abs(complex(N(expr))) <= tol
+    except Exception:
+        return False
+
+
+def _matrix_near_zero(mat_diff: MatrixBase, scale: float = 1.0) -> bool:
+    """Check if every entry of a matrix difference is 0 (with float tolerance when needed)."""
+    return all(
+        _scalar_near_zero(mat_diff[r, c], scale=scale)
+        for r in range(mat_diff.rows)
+        for c in range(mat_diff.cols)
+    )
+
+
+def _matrix_scale(mat: MatrixBase) -> float:
+    """Return a representative magnitude scale for numeric matrices."""
+    if mat.free_symbols:
+        return 1.0
+    try:
+        vals = [abs(complex(N(mat[r, c]))) for r in range(mat.rows) for c in range(mat.cols)]
+        return max([1.0, *vals])
+    except Exception:
+        return 1.0
+
+
 def _verify_matrix(result: SolveResult) -> bool:
     """Verify matrix results independently using linear-algebra identities."""
     op = result.extra["op"]
     mat = result.extra["matrix"]
     ans = result.answer
+    scale = _matrix_scale(mat)
 
     if op == "inv":
         n = mat.rows
-        return simplify(mat * ans - eye(n)) == zeros(n)
+        return _matrix_near_zero(mat * ans - eye(n), scale=scale)
     if op == "transpose":
         return ans.T == mat
     if op == "solve_linear":
         if ans is None:
             return False
         rhs = result.extra["rhs"]
-        return simplify(mat * ans - rhs) == zeros(mat.rows, 1)
+        rhs_scale = max(scale, _matrix_scale(rhs))
+        return _matrix_near_zero(mat * ans - rhs, scale=rhs_scale)
     if op == "eigenvalues":
-        return all(simplify((mat - val * eye(mat.rows)).det()) == 0 for val in ans)
+        try:
+            det_scale = abs(complex(N(mat.det()))) if not mat.free_symbols else 1.0
+        except Exception:
+            det_scale = 1.0
+        for val in ans:
+            eig_scale = det_scale
+            if not mat.free_symbols and not val.free_symbols:
+                try:
+                    eig_scale = max(eig_scale, abs(complex(N(val))) ** mat.rows, 1.0)
+                except Exception:
+                    pass
+            if not _scalar_near_zero((mat - val * eye(mat.rows)).det(), scale=eig_scale):
+                return False
+        return True
     if op == "eigenvectors":
         for eig_val, _, vecs in ans:
+            vec_scale = max(scale, 1.0)
             for vec in vecs:
-                if simplify(mat * vec - eig_val * vec) != zeros(mat.rows, 1):
+                if not _matrix_near_zero(mat * vec - eig_val * vec, scale=vec_scale):
                     return False
         return True
     if op == "rref":
@@ -186,9 +235,12 @@ def _verify_matrix(result: SolveResult) -> bool:
     if op == "rank":
         return ans == result.extra["rref"].rank()
     if op == "det":
-        return simplify(ans - mat.det()) == 0
+        return _scalar_near_zero(ans - mat.det(), scale=max(scale, 1.0))
     if op == "trace":
-        return simplify(ans - sum(mat[i, i] for i in range(mat.rows))) == 0
+        return _scalar_near_zero(
+            ans - sum(mat[i, i] for i in range(mat.rows)),
+            scale=scale,
+        )
     if op in {"arithmetic", "inspect"}:
         return isinstance(ans, MatrixBase)
     return True
