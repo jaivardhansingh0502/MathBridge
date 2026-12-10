@@ -43,11 +43,99 @@ def match_exp_cancellation(expr, var):
     return None
 
 
+def _resolve_double_vars(problem: ParsedProblem) -> tuple[Symbol, Symbol]:
+    """Pick (inner_var, outer_var) for double integration."""
+    if len(problem.wrt_vars) >= 2:
+        return problem.wrt_vars[0], problem.wrt_vars[1]
+    if len(problem.variables) >= 2:
+        return problem.variables[0], problem.variables[1]
+    if len(problem.variables) == 1:
+        first = problem.variables[0]
+        second = Symbol("y") if first != Symbol("y") else Symbol("x")
+        return first, second
+    return Symbol("x"), Symbol("y")
+
+
+def _order_double_bounds(
+    problem: ParsedProblem,
+) -> tuple[tuple[Symbol, Any, Any], tuple[Symbol, Any, Any]]:
+    """Return ((inner_var, l1, u1), (outer_var, l2, u2)) ordered safely for variable limits."""
+    default_inner, default_outer = _resolve_double_vars(problem)
+    (v1, l1, u1), (v2, l2, u2) = problem.double_limits  # type: ignore[misc]
+    var1 = v1 or default_inner
+    var2 = v2 or default_outer
+    if var1 == var2:
+        raise ValueError("Double integral variables must be distinct.")
+
+    b1_uses_v2 = l1.has(var2) or u1.has(var2)
+    b2_uses_v1 = l2.has(var1) or u2.has(var1)
+    if b1_uses_v2 and b2_uses_v1:
+        raise ValueError("Double integral bounds cannot depend on each other circularly.")
+    if b2_uses_v1:
+        return (var2, l2, u2), (var1, l1, u1)
+    return (var1, l1, u1), (var2, l2, u2)
+
+
+def _solve_double_integral(
+    problem: ParsedProblem,
+    classification: ProblemClassification,
+) -> SolveResult:
+    """Solve an indefinite or definite double integral iteratively."""
+    if problem.double_limits is None:
+        inner_var, outer_var = _resolve_double_vars(problem)
+        inner_res = integrate(problem.lhs, inner_var)
+        has_inner = not inner_res.has(Integral)
+        inner_clean = simplify(inner_res) if has_inner else inner_res
+        outer_res = integrate(inner_clean, outer_var) if has_inner else Integral(inner_clean, outer_var)
+        has_closed = has_inner and not outer_res.has(Integral)
+        answer = simplify(outer_res) if has_closed else outer_res
+        return SolveResult(
+            category="double_integral",
+            label=classification.label,
+            answer=answer,
+            extra={
+                "inner_var": inner_var,
+                "outer_var": outer_var,
+                "inner_limits": None,
+                "outer_limits": None,
+                "inner_result": inner_clean,
+                "has_closed_form": has_closed,
+                "is_numerical": False,
+            },
+        )
+
+    (inner_var, l1, u1), (outer_var, l2, u2) = _order_double_bounds(problem)
+    inner_res = simplify(integrate(problem.lhs, (inner_var, l1, u1)))
+    outer_res = simplify(integrate(inner_res, (outer_var, l2, u2)))
+    is_numerical = False
+    has_closed = not inner_res.has(Integral) and not outer_res.has(Integral)
+    if outer_res.has(Integral):
+        outer_res = N(Integral(problem.lhs, (inner_var, l1, u1), (outer_var, l2, u2)), 8)
+        is_numerical = True
+    return SolveResult(
+        category="double_integral",
+        label=classification.label,
+        answer=outer_res,
+        extra={
+            "inner_var": inner_var,
+            "outer_var": outer_var,
+            "inner_limits": (l1, u1),
+            "outer_limits": (l2, u2),
+            "inner_result": inner_res,
+            "has_closed_form": has_closed,
+            "is_numerical": is_numerical,
+        },
+    )
+
+
 def solve_basic_problem(
     problem: ParsedProblem,
     classification: ProblemClassification,
 ) -> SolveResult:
-    """Solve an integral, partial derivative, derivative, system, equation, or expression."""
+    """Solve a double integral, integral, partial derivative, derivative, system, equation, or expression."""
+    if classification.category == "double_integral":
+        return _solve_double_integral(problem, classification)
+
     if classification.category == "integral":
         target = problem.target_var or (
             problem.variables[0] if problem.variables else Symbol("x")

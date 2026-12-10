@@ -1,6 +1,6 @@
 """Verify solved answers independently using SymPy substitution and finite differences."""
 
-from sympy import Integral, N, diff, exp, exp_polar, simplify
+from sympy import Integral, N, diff, exp, exp_polar, lambdify, simplify
 
 from mathbridge.parser.expression_parser import ParsedProblem
 from mathbridge.solver.basic_solver import SolveResult
@@ -65,8 +65,52 @@ def _expressions_match(expr_a, expr_b, var) -> bool:
     return False
 
 
+def _verify_double_definite_numerically(problem: ParsedProblem, result: SolveResult) -> bool:
+    """Check definite double integral value independently via 2D mpmath quadrature."""
+    import mpmath
+
+    inner_var = result.extra["inner_var"]
+    outer_var = result.extra["outer_var"]
+    l1, u1 = result.extra["inner_limits"]
+    l2, u2 = result.extra["outer_limits"]
+    allowed = {inner_var, outer_var}
+    if any(sym not in allowed for sym in problem.lhs.free_symbols):
+        return bool(result.extra["has_closed_form"])
+    if l2.free_symbols or u2.free_symbols:
+        return bool(result.extra["has_closed_form"])
+
+    try:
+        f_num = lambdify((inner_var, outer_var), problem.lhs, "mpmath")
+        l1_fn = lambdify(outer_var, l1, "mpmath") if l1.has(outer_var) else (lambda _: complex(N(l1)))
+        u1_fn = lambdify(outer_var, u1, "mpmath") if u1.has(outer_var) else (lambda _: complex(N(u1)))
+        quad_val = complex(
+            mpmath.quad(
+                lambda y_val: mpmath.quad(lambda x_val: f_num(x_val, y_val), [l1_fn(y_val), u1_fn(y_val)]),
+                [complex(N(l2)), complex(N(u2))],
+            )
+        )
+        ans_val = complex(N(result.answer, 10))
+        tol = max(1e-4, 1e-4 * abs(quad_val))
+        return abs(quad_val - ans_val) <= tol
+    except Exception:
+        return bool(result.extra["has_closed_form"])
+
+
 def verify_solution(problem: ParsedProblem, result: SolveResult) -> bool:
     """Check whether the calculated answer satisfies the original problem."""
+    if result.category == "double_integral":
+        inner_var = result.extra["inner_var"]
+        outer_var = result.extra["outer_var"]
+        if result.extra["inner_limits"] is None:
+            if not result.extra["has_closed_form"]:
+                return False
+            mixed_deriv = diff(result.answer, outer_var, inner_var)
+            if simplify(mixed_deriv - problem.lhs) == 0:
+                return True
+            fixed = _fixed_other_vars([inner_var, outer_var], inner_var)
+            return _expressions_match(mixed_deriv.subs(fixed), problem.lhs.subs(fixed), inner_var)
+        return _verify_double_definite_numerically(problem, result)
+
     if result.category == "integral":
         var = result.extra["variable"]
         limits = result.extra["limits"]

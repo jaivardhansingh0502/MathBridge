@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)
 ![SymPy](https://img.shields.io/badge/Engine-SymPy-3B5526)
-![Tests](https://img.shields.io/badge/Tests-1%2C649%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-1%2C658%20passing-brightgreen)
 ![Milestone](https://img.shields.io/badge/Status-Milestone%201%20Complete%20(v0.1)-brightgreen)
 
 </div>
@@ -33,6 +33,7 @@
 | **Differentiation** | `diff x^3 * sin(x)`, `d/dx e^(2x)`, `diff (x^2 + 1)^4` | Power, Product, Quotient, Chain, Trig, Inverse Trig, Exp/Log & Log-Diff rules + finite-difference verification |
 | **Partial Differentiation** | `partial x^2*y + y^3`, `partial x^3*y^2 wrt x, y` | Single-variable, full gradient (`∂f/∂x, ∂f/∂y`), and mixed higher-order partials |
 | **Integration** | `integrate x*cos(x)`, `integrate 2x*cos(x^2)`, `integrate sin(x) from 0 to pi` | Indefinite & definite, u-substitution, IBP (LIATE), textbook $e^{kx}(k\,f + f')$ cancellation, FTC + derivative verification |
+| **Double Integration** | `double integrate x*y`, `double integrate x*y from x = 0 to y, y = 0 to 1` | Indefinite & definite iterated integrals, rectangular & variable-bound regions + 2D quadrature verification |
 | **Clean Formatting** | `√`, `∛`, `²`, `³`, `≈` | Readable Unicode math output + decimal approximations for radical/complex roots |
 
 ---
@@ -105,6 +106,7 @@ Verified : True
 - **Differentiation:** `diff x^3 * sin(x)` · `d/dx (x^2 + 1)^4` · `diff t^2 wrt t`
 - **Partial Differentiation:** `partial x^2*y + y^3` · `del/del x sin(xy)` · `partial x^3*y^2 wrt x, y`
 - **Integration:** `integrate x*cos(x)` · `integrate 2x * cos(x^2) dx` · `integrate sin(x) from 0 to pi`
+- **Double Integration:** `double integrate x*y` · `integrate x*sin(y) dx dy` · `double integrate 1 from x = 0 to 1, y = 0 to sqrt(1 - x^2)`
 
 ---
 
@@ -119,11 +121,11 @@ MathBridge/
 │   ├── solver/                  # Symbolic solving engine (SymPy + textbook cancellation)
 │   ├── steps/                   # Step-by-step tutor + Unicode math formatter
 │   └── verification/            # Independent substitution, quadrature & finite-difference checks
-├── tests/                       # 1,649 automated pytest cases
+├── tests/                       # 1,658 automated pytest cases
 └── requirements.txt             # Minimal Python dependencies (sympy, pytest)
 ```
 
-### Automated Test Suite (`1,649 passing`)
+### Automated Test Suite (`1,658 passing`)
 
 | Test File | Scope | Cases |
 | :--- | :--- | :--- |
@@ -132,6 +134,7 @@ MathBridge/
 | `tests/test_200_partial_differentiation.py` | Single partials, 2D/3D gradients, trig/exp/log & mixed partials | 201 |
 | `tests/test_600_integration.py` | 12 textbook calculus families (indefinite & definite) | 601 |
 | `tests/test_integration.py` | Core, special-function, definite & 100 user benchmark integration cases | 111 |
+| `tests/test_double_integration.py` | Indefinite, rectangular & variable-bound 2D double integrals | 9 |
 | `tests/test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_setup.py` | Core unit, formatting, validation & edge-case tests | 34 |
 
 ---
@@ -173,7 +176,7 @@ python -m pytest
   - Modular architecture (`parser → classifier → solver → steps → verification`)
   - Algebra, systems of equations, degree-aware polynomials & Unicode formatting
   - Differentiation, partial differentiation, indefinite & definite integration
-  - **1,649 passing automated tests**
+  - **1,658 passing automated tests** (including double integration)
 - [ ] **Milestone 2:** Handwriting Recognition (image preprocessing + math OCR / LaTeX)
 - [ ] **Milestone 3:** End-to-End Pipeline (Image → Recognition → Solver → Verification)
 - [ ] **Milestone 4:** FastAPI Backend & Structured JSON API

@@ -46,6 +46,9 @@ class ParsedProblem:
     target_var: Optional[Symbol] = None
     wrt_vars: tuple[Symbol, ...] = ()
     limits: Optional[tuple[Expr, Expr]] = None
+    double_limits: Optional[
+        tuple[tuple[Optional[Symbol], Expr, Expr], tuple[Optional[Symbol], Expr, Expr]]
+    ] = None
 
 
 _POWER_FUNCTIONS = (
@@ -159,6 +162,70 @@ def _parse_wrt_clause(body: str) -> tuple[str, tuple[Symbol, ...]]:
     return wrt_match.group(1).strip(), vars_list
 
 
+def _parse_single_bound(bound_text: str) -> tuple[Optional[Symbol], Expr, Expr]:
+    """Parse 'x = 0 to y' or '0 to 2' into (optional_var, lower, upper)."""
+    named = re.match(
+        r"^([a-zA-Z])\s*=\s*(.+?)\s+to\s+(.+)$",
+        bound_text.strip(),
+        flags=re.IGNORECASE,
+    )
+    if named:
+        return (
+            Symbol(named.group(1)),
+            _parse_side(named.group(2)),
+            _parse_side(named.group(3)),
+        )
+    plain = re.match(r"^(.+?)\s+to\s+(.+)$", bound_text.strip(), flags=re.IGNORECASE)
+    if not plain:
+        raise ValueError(
+            "Double integral bounds must use '<lower> to <upper>' (e.g. 'from x = 0 to 2, y = 0 to 3')."
+        )
+    return None, _parse_side(plain.group(1)), _parse_side(plain.group(2))
+
+
+def _split_double_bounds(bounds_text: str) -> list[str]:
+    """Split two double-integral bound clauses on ',' or 'and' outside parentheses."""
+    comma_parts = _split_top_level(bounds_text)
+    if len(comma_parts) == 2:
+        return comma_parts
+    if len(comma_parts) > 2:
+        raise ValueError("Double integral expects exactly 2 bound pairs.")
+    and_parts = re.split(r"\s+and\s+", bounds_text.strip(), flags=re.IGNORECASE)
+    if len(and_parts) == 2:
+        return [p.strip() for p in and_parts]
+    raise ValueError(
+        "Double integral requires 2 bound pairs (e.g. 'from x = 0 to 2, y = 0 to 3')."
+    )
+
+
+def _extract_double_integral(
+    body: str,
+) -> tuple[
+    str,
+    tuple[Symbol, ...],
+    Optional[tuple[tuple[Optional[Symbol], Expr, Expr], tuple[Optional[Symbol], Expr, Expr]]],
+]:
+    """Parse integrand, optional 'wrt x, y' or 'dx dy', and optional 2D bounds."""
+    expr_body, wrt_vars = _parse_wrt_clause(body)
+    double_bounds = None
+
+    from_match = re.match(r"^(.+?)\s+from\s+(.+)$", expr_body, flags=re.IGNORECASE)
+    if from_match:
+        expr_body = from_match.group(1).strip()
+        raw_pairs = _split_double_bounds(from_match.group(2))
+        b1 = _parse_single_bound(raw_pairs[0])
+        b2 = _parse_single_bound(raw_pairs[1])
+        double_bounds = (b1, b2)
+
+    dxy_match = re.match(r"^(.+?)\s+d([a-zA-Z])\s+d([a-zA-Z])$", expr_body)
+    if dxy_match:
+        expr_body = dxy_match.group(1).strip()
+        if not wrt_vars:
+            wrt_vars = (Symbol(dxy_match.group(2)), Symbol(dxy_match.group(3)))
+
+    return expr_body, wrt_vars, double_bounds
+
+
 def _extract_integral(body: str) -> tuple[str, tuple[Symbol, ...], Optional[tuple[Expr, Expr]]]:
     """Parse optional bounds ('from a to b'), 'wrt var', and trailing 'dx' for integrals."""
     expr_body, wrt_vars = _parse_wrt_clause(body)
@@ -186,16 +253,43 @@ def _extract_integral(body: str) -> tuple[str, tuple[Symbol, ...], Optional[tupl
     return expr_body, wrt_vars, bounds
 
 
-def _extract_command(text: str) -> tuple[str, str, tuple[Symbol, ...], Optional[tuple[Expr, Expr]]]:
-    """Detect calculus prefixes like 'integrate ...', 'diff ...', 'partial ...', or 'd/dx ...'."""
+def _extract_command(
+    text: str,
+) -> tuple[
+    str,
+    str,
+    tuple[Symbol, ...],
+    Optional[tuple[Expr, Expr]],
+    Optional[tuple[tuple[Optional[Symbol], Expr, Expr], tuple[Optional[Symbol], Expr, Expr]]],
+]:
+    """Detect calculus prefixes including double_integrate, integrate, diff, and partial."""
+    double_int_prefix = re.match(
+        r"^(?:double\s+integrate|double\s+integral\s+of|double\s+integral|iint)\s+(.+)$",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if double_int_prefix:
+        expr_body, wrt_vars, double_bounds = _extract_double_integral(
+            double_int_prefix.group(1).strip()
+        )
+        return "double_integrate", expr_body, wrt_vars, None, double_bounds
+
     int_prefix = re.match(
         r"^(?:integrate|integral\s+of|integral|int)\s+(.+)$",
         text,
         flags=re.IGNORECASE,
     )
     if int_prefix:
-        expr_body, wrt_vars, bounds = _extract_integral(int_prefix.group(1).strip())
-        return "integrate", expr_body, wrt_vars, bounds
+        raw_int_body = int_prefix.group(1).strip()
+        if re.search(r"\s+d[a-zA-Z]\s+d[a-zA-Z]$", raw_int_body) or re.search(
+            r"\s+(?:wrt|with\s+respect\s+to)\s+[a-zA-Z]\s*,\s*[a-zA-Z]$",
+            raw_int_body,
+            flags=re.IGNORECASE,
+        ):
+            expr_body, wrt_vars, double_bounds = _extract_double_integral(raw_int_body)
+            return "double_integrate", expr_body, wrt_vars, None, double_bounds
+        expr_body, wrt_vars, bounds = _extract_integral(raw_int_body)
+        return "integrate", expr_body, wrt_vars, bounds, None
 
     partial_frac = re.match(
         r"^(?:∂\s*/\s*∂|del\s*/\s*del)\s*([a-zA-Z])\s+(.+)$",
@@ -203,7 +297,13 @@ def _extract_command(text: str) -> tuple[str, str, tuple[Symbol, ...], Optional[
         flags=re.IGNORECASE,
     )
     if partial_frac:
-        return "partial", partial_frac.group(2).strip(), (Symbol(partial_frac.group(1)),), None
+        return (
+            "partial",
+            partial_frac.group(2).strip(),
+            (Symbol(partial_frac.group(1)),),
+            None,
+            None,
+        )
 
     partial_prefix = re.match(
         r"^(?:partial\s+differentiation\s+of|partial\s+derivative\s+of|partial\s+diff|partial)\s+(.+)$",
@@ -212,11 +312,11 @@ def _extract_command(text: str) -> tuple[str, str, tuple[Symbol, ...], Optional[
     )
     if partial_prefix:
         expr_body, wrt_vars = _parse_wrt_clause(partial_prefix.group(1).strip())
-        return "partial", expr_body, wrt_vars, None
+        return "partial", expr_body, wrt_vars, None, None
 
     d_prefix = re.match(r"^d\s*/\s*d([a-zA-Z])\s+(.+)$", text, flags=re.IGNORECASE)
     if d_prefix:
-        return "diff", d_prefix.group(2).strip(), (Symbol(d_prefix.group(1)),), None
+        return "diff", d_prefix.group(2).strip(), (Symbol(d_prefix.group(1)),), None, None
 
     diff_prefix = re.match(
         r"^(?:differentiate|derivative\s+of|derivative|diff)\s+(.+)$",
@@ -225,9 +325,9 @@ def _extract_command(text: str) -> tuple[str, str, tuple[Symbol, ...], Optional[
     )
     if diff_prefix:
         expr_body, wrt_vars = _parse_wrt_clause(diff_prefix.group(1).strip())
-        return "diff", expr_body, wrt_vars, None
+        return "diff", expr_body, wrt_vars, None, None
 
-    return "auto", text, (), None
+    return "auto", text, (), None, None
 
 
 def parse_math_input(raw_input: str) -> ParsedProblem:
@@ -236,13 +336,14 @@ def parse_math_input(raw_input: str) -> ParsedProblem:
     if not text:
         raise ValueError("Please enter a mathematical expression or equation.")
 
-    operation, body, wrt_vars, limits = _extract_command(text)
-    if operation in {"diff", "partial", "integrate"}:
+    operation, body, wrt_vars, limits, double_limits = _extract_command(text)
+    if operation in {"diff", "partial", "integrate", "double_integrate"}:
         if "=" in body:
             labels = {
                 "diff": "Differentiation",
                 "partial": "Partial differentiation",
                 "integrate": "Integration",
+                "double_integrate": "Double integration",
             }
             raise ValueError(f"{labels[operation]} expects an expression, not an '=' equation.")
         lhs = _parse_side(body)
@@ -261,6 +362,7 @@ def parse_math_input(raw_input: str) -> ParsedProblem:
             target_var=wrt_vars[0] if len(wrt_vars) == 1 else None,
             wrt_vars=wrt_vars,
             limits=limits,
+            double_limits=double_limits,
         )
 
     chunks = _split_top_level(text)

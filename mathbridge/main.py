@@ -40,7 +40,28 @@ def solve_text(user_input: str) -> str:
     for index, step in enumerate(explanation.steps, start=1):
         lines.append(f"  {index}. {step}")
 
-    if result.category == "integral":
+    if result.category == "double_integral":
+        inner_var = result.extra["inner_var"]
+        outer_var = result.extra["outer_var"]
+        if result.extra["inner_limits"] is None:
+            if not result.extra["has_closed_form"]:
+                lines.append(
+                    f"Answer   : No elementary closed form ({format_math(result.answer)})"
+                )
+            else:
+                lines.append(
+                    f"Answer   : ∬ ({format_math(problem.lhs)}) d{inner_var} d{outer_var} = {format_math(result.answer)}"
+                )
+        else:
+            l1, u1 = result.extra["inner_limits"]
+            l2, u2 = result.extra["outer_limits"]
+            approx = format_approx(result.answer)
+            approx_str = f"  ({approx})" if approx else ""
+            lines.append(
+                f"Answer   : ∫[{format_math(l2)}..{format_math(u2)}] ∫[{format_math(l1)}..{format_math(u1)}] "
+                f"({format_math(problem.lhs)}) d{inner_var} d{outer_var} = {format_math(result.answer)}{approx_str}"
+            )
+    elif result.category == "integral":
         var = result.extra["variable"]
         limits = result.extra["limits"]
         if limits is None:

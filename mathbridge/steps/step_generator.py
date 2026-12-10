@@ -485,12 +485,60 @@ def _integral_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanat
     return StepExplanation(method=method, steps=steps)
 
 
+def _double_integral_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanation:
+    """Generate iterated inner-then-outer steps for double integration."""
+    inner_var = result.extra["inner_var"]
+    outer_var = result.extra["outer_var"]
+    inner_limits = result.extra["inner_limits"]
+    outer_limits = result.extra["outer_limits"]
+    inner_res = result.extra["inner_result"]
+
+    if inner_limits is None:
+        steps = [
+            f"Set up indefinite double integral: ∬ ({format_math(problem.lhs)}) d{inner_var} d{outer_var}",
+        ]
+        if not result.extra["has_closed_form"]:
+            steps.append("No elementary closed-form double antiderivative found.")
+            return StepExplanation(method="Non-Elementary Double Integral", steps=steps)
+        steps.append(
+            f"Step 1 (Inner integral wrt {inner_var}, treating {outer_var} as constant): "
+            f"∫ ({format_math(problem.lhs)}) d{inner_var} = {format_math(inner_res)}"
+        )
+        steps.append(
+            f"Step 2 (Outer integral wrt {outer_var}): "
+            f"∫ ({format_math(inner_res)}) d{outer_var} = {format_math(result.answer)}"
+        )
+        return StepExplanation(method="Iterated Indefinite Double Integration", steps=steps)
+
+    l1, u1 = inner_limits
+    l2, u2 = outer_limits
+    steps = [
+        f"Set up iterated definite double integral: "
+        f"∫[{format_math(l2)}..{format_math(u2)}] ∫[{format_math(l1)}..{format_math(u1)}] "
+        f"({format_math(problem.lhs)}) d{inner_var} d{outer_var}",
+        f"Step 1 (Inner integral wrt {inner_var} from {format_math(l1)} to {format_math(u1)}): {format_math(inner_res)}",
+    ]
+    if result.extra["is_numerical"]:
+        steps.append("Step 2 (Outer integral): evaluated numerically across outer bounds.")
+        method = "Numerical Definite Double Integration"
+    else:
+        steps.append(
+            f"Step 2 (Outer integral wrt {outer_var} from {format_math(l2)} to {format_math(u2)}): "
+            f"{format_math(result.answer)}"
+        )
+        method = "Iterated Definite Double Integration"
+    return StepExplanation(method=method, steps=steps)
+
+
 def generate_steps(
     problem: ParsedProblem,
     classification: ProblemClassification,
     result: SolveResult,
 ) -> StepExplanation:
     """Build step-by-step explanations for a solved problem without inventing unsupported steps."""
+    if result.category == "double_integral":
+        return _double_integral_steps(problem, result)
+
     if result.category == "integral":
         return _integral_steps(problem, result)
 

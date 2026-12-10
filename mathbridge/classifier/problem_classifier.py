@@ -11,7 +11,7 @@ from mathbridge.parser.expression_parser import ParsedProblem
 class ProblemClassification:
     """Detected category and metadata for a parsed problem."""
 
-    category: str  # "integral" | "partial_derivative" | "derivative" | "system" | "equation" | "equality_check" | "expression"
+    category: str  # "double_integral" | "integral" | "partial_derivative" | "derivative" | "system" | "equation" | "equality_check" | "expression"
     label: str
     has_square: bool
 
@@ -72,6 +72,18 @@ def _equation_label(problem: ParsedProblem, has_square: bool) -> str:
 def classify_problem(problem: ParsedProblem) -> ProblemClassification:
     """Determine what kind of math problem the user entered."""
     has_square = _detect_square(problem)
+
+    if problem.operation == "double_integrate":
+        label = (
+            "Definite Double Integration"
+            if problem.double_limits is not None
+            else "Indefinite Double Integration"
+        )
+        return ProblemClassification(
+            category="double_integral",
+            label=label,
+            has_square=has_square,
+        )
 
     if problem.operation == "integrate":
         label = (
