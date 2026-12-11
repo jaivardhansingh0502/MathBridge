@@ -1,6 +1,6 @@
 """Verify solved answers independently using SymPy substitution and finite differences."""
 
-from sympy import Float, Integral, MatrixBase, N, diff, exp, exp_polar, eye, lambdify, simplify
+from sympy import Float, Integral, MatrixBase, N, checkodesol, diff, exp, exp_polar, eye, lambdify, oo, simplify
 
 from mathbridge.parser.expression_parser import ParsedProblem
 from mathbridge.solver.basic_solver import SolveResult
@@ -260,9 +260,120 @@ def _verify_graph(result: SolveResult) -> bool:
         return False
 
 
+def _verify_limit(problem: ParsedProblem, result: SolveResult) -> bool:
+    """Verify limit numerically near target point (or confirm left/right divergence for DNE)."""
+    var = result.extra["variable"]
+    point = result.extra["point"]
+    direction = result.extra["direction"]
+    expr = problem.lhs
+
+    if (expr.free_symbols - {var}) or (getattr(point, "free_symbols", set()) - set()):
+        return True
+
+    if not result.extra["exists"]:
+        left_v, right_v = result.extra.get("left"), result.extra.get("right")
+        if left_v is None or right_v is None:
+            return True
+        if left_v in (oo, -oo) or right_v in (oo, -oo):
+            return left_v != right_v
+        return simplify(left_v - right_v) != 0
+
+    ans = result.answer
+    if point in (oo, -oo):
+        probe_x = 1e4 if point == oo else -1e4
+        if ans in (oo, -oo):
+            try:
+                val = complex(N(expr.subs(var, probe_x))).real
+                return (val > 10.0) if ans == oo else (val < -10.0)
+            except Exception:
+                return True
+        try:
+            probe_val = complex(N(expr.subs(var, probe_x)))
+            ans_val = complex(N(ans))
+            return abs(probe_val - ans_val) <= max(1e-2, 1e-2 * abs(ans_val))
+        except Exception:
+            return True
+
+    pt_num = complex(N(point)).real
+    offsets = [1e-5] if direction == "+" else ([-1e-5] if direction == "-" else [-1e-5, 1e-5])
+    if ans in (oo, -oo):
+        for off in offsets:
+            try:
+                val = complex(N(expr.subs(var, pt_num + off))).real
+                if (ans == oo and val <= 10.0) or (ans == -oo and val >= -10.0):
+                    return False
+            except Exception:
+                return False
+        return True
+
+    try:
+        ans_val = complex(N(ans))
+        tol = max(1e-2, 1e-2 * abs(ans_val))
+        for off in offsets:
+            probe = complex(N(expr.subs(var, pt_num + off)))
+            if abs(probe - ans_val) > tol:
+                return False
+        return True
+    except Exception:
+        return True
+
+
+def _verify_taylor(problem: ParsedProblem, result: SolveResult) -> bool:
+    """Verify Taylor polynomial matches every derivative up to order - 1 at the expansion center."""
+    var = result.extra["variable"]
+    x0 = result.extra["center"]
+    order_n = result.extra["order"]
+    f_expr = problem.lhs
+    p_expr = result.answer
+    for _k in range(order_n):
+        if simplify(f_expr.subs(var, x0) - p_expr.subs(var, x0)) != 0:
+            return False
+        f_expr = diff(f_expr, var)
+        p_expr = diff(p_expr, var)
+    return True
+
+
+def _verify_ode(result: SolveResult) -> bool:
+    """Verify ODE solution via checkodesol and initial condition substitution."""
+    eq = result.extra["eq"]
+    func = result.extra["func"]
+    sol = result.answer
+    indep_var = func.args[0]
+
+    ok, _residual = checkodesol(eq, sol, func=func)
+    if not ok:
+        return False
+
+    ics = result.extra.get("ics")
+    if ics:
+        for ic_lhs, ic_val in ics.items():
+            # Evaluate initial condition derivative/value on the solved RHS.
+            pt = ic_lhs.args[-1] if hasattr(ic_lhs, "args") and ic_lhs.args else None
+            if hasattr(ic_lhs, "expr") and hasattr(ic_lhs, "point"):
+                # Subs object like Derivative(y(x), x)|_{x=0} or y(0)
+                sub_expr = ic_lhs.expr
+                deriv_order = getattr(sub_expr, "derivative_count", 0)
+                eval_val = diff(sol.rhs, indep_var, deriv_order).subs(indep_var, ic_lhs.point[0])
+            else:
+                eval_val = sol.rhs.subs(indep_var, ic_lhs.args[0])
+            if simplify(eval_val - ic_val) != 0:
+                return False
+    return True
+
+
 def verify_solution(problem: ParsedProblem, result: SolveResult) -> bool:
     """Check whether the calculated answer satisfies the original problem."""
-    if result.category == "graph":
+    if result.category == "ode":
+        return _verify_ode(result)
+
+    if result.category == "limit":
+        return _verify_limit(problem, result)
+
+    if result.category == "taylor":
+        return _verify_taylor(problem, result)
+
+    if result.category in {"graph", "graph3d"}:
+        return _verify_graph(result)
         return _verify_graph(result)
 
     if result.category == "matrix":

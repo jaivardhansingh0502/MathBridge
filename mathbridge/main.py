@@ -42,7 +42,37 @@ def solve_text(user_input: str) -> str:
     for index, step in enumerate(explanation.steps, start=1):
         lines.append(f"  {index}. {step}")
 
-    if result.category == "graph":
+    if result.category == "ode":
+        sol = result.answer
+        lines.append(f"Answer   : {format_math(sol.lhs)} = {format_math(sol.rhs)}")
+    elif result.category == "limit":
+        var = result.extra["variable"]
+        point = result.extra["point"]
+        dir_badge = result.extra["direction"] if result.extra["direction"] in {"+", "-"} else ""
+        if not result.extra["exists"]:
+            lines.append(
+                f"Answer   : lim[{var} → {format_math(point)}{dir_badge}] Does Not Exist"
+            )
+        else:
+            approx = format_approx(result.answer)
+            approx_str = f"  ({approx})" if approx else ""
+            lines.append(
+                f"Answer   : lim[{var} → {format_math(point)}{dir_badge}] ({format_math(problem.lhs)}) = {format_math(result.answer)}{approx_str}"
+            )
+    elif result.category == "taylor":
+        var = result.extra["variable"]
+        x0 = result.extra["center"]
+        order_n = result.extra["order"]
+        center_part = str(var) if x0 == 0 else f"({var} - {format_math(x0)})"
+        lines.append(
+            f"Answer   : {format_math(result.answer)} + O({center_part}^{order_n})"
+        )
+    elif result.category == "graph3d":
+        x_min, x_max = result.extra["x_range"]
+        y_min, y_max = result.extra["y_range"]
+        lines.append(f"Range    : x ∈ [{x_min:g}, {x_max:g}],  y ∈ [{y_min:g}, {y_max:g}]")
+        lines.append(f"Saved    : {result.answer}")
+    elif result.category == "graph":
         x_min, x_max = result.extra["x_range"]
         lines.append(f"Range    : [{x_min:g}, {x_max:g}]")
         lines.append(f"Saved    : {result.answer}")
@@ -186,6 +216,20 @@ def solve_text(user_input: str) -> str:
         if result.extra["expanded"] != result.answer:
             lines.append(f"Expanded : {format_math(result.extra['expanded'])}")
 
+    plot_path: str | None = None
+    if result.category in {"integral", "double_integral", "multi_integral"}:
+        if os.environ.get("MATHBRIDGE_AUTO_PLOT", "1") != "0":
+            try:
+                from mathbridge.graphing.integral_plotter import plot_integral
+
+                plot_info = plot_integral(problem, result)
+                if plot_info is not None:
+                    plot_path = plot_info["image_path"]
+            except Exception:
+                plot_path = None
+
+    if plot_path is not None:
+        lines.append(f"Plot     : {plot_path}")
     lines.append(f"Verified : {verified}")
     return "\n".join(lines)
 
@@ -195,8 +239,8 @@ def _open_image_if_interactive(output_text: str) -> None:
     if not sys.stdin.isatty():
         return
     for line in output_text.splitlines():
-        if line.startswith("Saved    : "):
-            path = line.split("Saved    : ", 1)[1].strip()
+        if line.startswith(("Saved    : ", "Plot     : ")):
+            path = line.split(": ", 1)[1].strip()
             try:
                 if sys.platform == "win32":
                     os.startfile(path)  # type: ignore[attr-defined]

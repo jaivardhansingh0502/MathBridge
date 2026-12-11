@@ -632,8 +632,9 @@ def _graph_steps(result: SolveResult) -> StepExplanation:
     x_min, x_max = result.extra["x_range"]
     var = result.extra["variable"]
     curves = result.extra["curves"]
+    n_pts = curves[0]["points"] if curves else result.extra["total_points"]
     steps = [
-        f"Sample {len(curves)} curve(s) across {var} ∈ [{x_min:g}, {x_max:g}] (600 points).",
+        f"Sample {len(curves)} curve(s) across {var} ∈ [{x_min:g}, {x_max:g}] ({n_pts} points).",
     ]
     for idx, curve in enumerate(curves, start=1):
         details = [f"y ∈ [{curve['min_y']}, {curve['max_y']}]"]
@@ -644,12 +645,113 @@ def _graph_steps(result: SolveResult) -> StepExplanation:
     return StepExplanation(method="2D Function Sampling & Plot (Matplotlib)", steps=steps)
 
 
+def _graph3d_steps(result: SolveResult) -> StepExplanation:
+    """Generate readable summary steps for a 3D surface plot."""
+    x_min, x_max = result.extra["x_range"]
+    y_min, y_max = result.extra["y_range"]
+    var_x, var_y = result.extra["variables"]
+    surfaces = result.extra["surfaces"]
+    steps = [
+        f"Sample {len(surfaces)} surface(s) on {var_x} ∈ [{x_min:g}, {x_max:g}] × {var_y} ∈ [{y_min:g}, {y_max:g}] (90×90 grid).",
+    ]
+    for idx, surf in enumerate(surfaces, start=1):
+        steps.append(
+            f"Surface {idx}: z = {surf['label']}  (z ∈ [{surf['min_z']}, {surf['max_z']}], {surf['points']} points)"
+        )
+    steps.append(f"Saved 3D PNG plot: {result.answer}")
+    return StepExplanation(method="3D Surface Mesh & Contour Plot (Matplotlib)", steps=steps)
+
+
+def _limit_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanation:
+    """Generate step-by-step explanation for symbolic limit evaluation."""
+    var = result.extra["variable"]
+    point = result.extra["point"]
+    direction = result.extra["direction"]
+    dir_badge = direction if direction in {"+", "-"} else ""
+    steps = [f"Evaluate limit: lim[{var} → {format_math(point)}{dir_badge}] ({format_math(problem.lhs)})"]
+
+    method = "Limit Evaluation"
+    try:
+        sub_val = problem.lhs.subs(var, point)
+        if not sub_val.has(oo) and str(sub_val) not in {"nan", "zoo"} and result.extra["exists"]:
+            if simplify(sub_val - result.answer) == 0:
+                steps.append(f"Direct substitution at {var} = {format_math(point)} gives {format_math(sub_val)}")
+                return StepExplanation(method="Direct Substitution Limit", steps=steps)
+    except Exception:
+        pass
+
+    if direction == "+-" and result.extra.get("left") is not None:
+        steps.append(f"Left-hand limit ({var} → {format_math(point)}⁻): {format_math(result.extra['left'])}")
+        steps.append(f"Right-hand limit ({var} → {format_math(point)}⁺): {format_math(result.extra['right'])}")
+        if not result.extra["exists"]:
+            steps.append("Left and right limits differ or oscillate — two-sided limit does not exist.")
+            return StepExplanation(method="One-Sided Limit Comparison", steps=steps)
+        method = "Algebraic / L'Hôpital Limit Evaluation"
+    elif not result.extra["exists"]:
+        steps.append("Expression oscillates without converging — limit does not exist.")
+        return StepExplanation(method="Limit Non-Existence Analysis", steps=steps)
+
+    steps.append(f"Result: {format_math(result.answer)}")
+    return StepExplanation(method=method, steps=steps)
+
+
+def _taylor_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanation:
+    """Generate step-by-step Taylor/Maclaurin derivative coefficients."""
+    var = result.extra["variable"]
+    x0 = result.extra["center"]
+    order_n = result.extra["order"]
+    name = "Maclaurin" if x0 == 0 else "Taylor"
+    steps = [
+        f"Expand {format_math(problem.lhs)} around {var} = {format_math(x0)} up to O(({var} - {format_math(x0)})^{order_n}) using Σ f^(k)({format_math(x0)})/k! · ({var} - {format_math(x0)})^k"
+    ]
+    deriv = problem.lhs
+    non_zero_count = 0
+    for k in range(order_n):
+        if k > 0:
+            deriv = diff(deriv, var)
+        val = simplify(deriv.subs(var, x0))
+        if val != 0 and non_zero_count < 4:
+            non_zero_count += 1
+            steps.append(f"Order k={k}: f^({k})({format_math(x0)}) = {format_math(val)}")
+    steps.append(f"Polynomial: {format_math(result.answer)}")
+    return StepExplanation(method=f"{name} Series Expansion", steps=steps)
+
+
+def _ode_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanation:
+    """Generate readable steps for 1st/higher-order ordinary differential equations."""
+    eq = result.extra["eq"]
+    hints = result.extra["hints"]
+    hint_label = hints[0].replace("_", " ").title() if hints else "Symbolic ODE Solve"
+    steps = [
+        f"Differential equation (order {result.extra['order']}): {format_math(eq.lhs)} = {format_math(eq.rhs)}",
+        f"Recognized ODE type: {hint_label}",
+    ]
+    if result.extra["ics"]:
+        ic_str = ", ".join(f"{format_math(k)} = {format_math(v)}" for k, v in result.extra["ics"].items())
+        steps.append(f"Apply initial condition(s): {ic_str}")
+    sol = result.answer
+    steps.append(f"Solution: {format_math(sol.lhs)} = {format_math(sol.rhs)}")
+    return StepExplanation(method=f"ODE Solver ({hint_label})", steps=steps)
+
+
 def generate_steps(
     problem: ParsedProblem,
     classification: ProblemClassification,
     result: SolveResult,
 ) -> StepExplanation:
     """Build step-by-step explanations for a solved problem without inventing unsupported steps."""
+    if result.category == "ode":
+        return _ode_steps(problem, result)
+
+    if result.category == "limit":
+        return _limit_steps(problem, result)
+
+    if result.category == "taylor":
+        return _taylor_steps(problem, result)
+
+    if result.category == "graph3d":
+        return _graph3d_steps(result)
+
     if result.category == "graph":
         return _graph_steps(result)
 

@@ -134,6 +134,17 @@ def _safe_y_intercept(expr: Expr, var: Symbol, x_min: float, x_max: float) -> fl
         return None
 
 
+def resolve_output_path(output_path: Path | None, prefix: str = "plot") -> Path:
+    """Resolve and create parent directory for a generated graph PNG path."""
+    if output_path is None:
+        graph_dir = Path(os.environ.get("MATHBRIDGE_GRAPH_DIR", "graphs"))
+        graph_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        return graph_dir / f"{prefix}_{stamp}.png"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    return output_path
+
+
 def plot_expressions(
     expressions: tuple[Expr, ...],
     var: Symbol,
@@ -156,13 +167,7 @@ def plot_expressions(
     if total_points == 0:
         raise ValueError("No real finite points found in the specified domain to plot.")
 
-    if output_path is None:
-        graph_dir = Path(os.environ.get("MATHBRIDGE_GRAPH_DIR", "graphs"))
-        graph_dir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        output_path = graph_dir / f"plot_{stamp}.png"
-    else:
-        output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path = resolve_output_path(output_path, prefix="plot")
 
     fig, ax = plt.subplots(figsize=(8, 5), dpi=150)
     ax.axhline(0, color="#64748b", linewidth=0.9)
@@ -203,4 +208,146 @@ def plot_expressions(
         "variable": var,
         "total_points": total_points,
         "curves": summaries,
+    }
+
+
+def _sample_surface_grid(expr: Expr, var_x: Symbol, var_y: Symbol, X: np.ndarray, Y: np.ndarray) -> np.ndarray:
+    """Evaluate a 2-variable expression over (X, Y) meshgrid, masking complex values and poles."""
+    if not expr.free_symbols:
+        val = complex(expr.evalf())
+        if abs(val.imag) > 1e-7 or not np.isfinite(val.real):
+            return np.full_like(X, np.nan, dtype=float)
+        return np.full_like(X, float(val.real), dtype=float)
+
+    fn = lambdify([var_x, var_y], expr, modules=["numpy"])
+    Z = np.full(X.size, np.nan, dtype=float)
+    xf, yf = X.ravel(), Y.ravel()
+    try:
+        with np.errstate(all="ignore"):
+            raw = np.asarray(fn(xf, yf))
+        if raw.ndim == 0:
+            raw = np.full(xf.size, raw.item())
+        for idx, val in enumerate(raw):
+            if np.iscomplexobj(val):
+                if abs(np.imag(val)) > 1e-7:
+                    continue
+                rval = float(np.real(val))
+            else:
+                rval = float(val)
+            if np.isfinite(rval) and abs(rval) < 1e6:
+                Z[idx] = rval
+    except Exception:
+        for idx in range(xf.size):
+            try:
+                with np.errstate(all="ignore"):
+                    val = fn(float(xf[idx]), float(yf[idx]))
+                if np.iscomplexobj(val):
+                    if abs(np.imag(val)) > 1e-7:
+                        continue
+                    rval = float(np.real(val))
+                else:
+                    rval = float(val)
+                if np.isfinite(rval) and abs(rval) < 1e6:
+                    Z[idx] = rval
+            except Exception:
+                continue
+
+    Z = Z.reshape(X.shape)
+    finite = Z[np.isfinite(Z)]
+    if finite.size > 0:
+        p1, p99 = float(np.percentile(finite, 1)), float(np.percentile(finite, 99))
+        span = max(p99 - p1, 1.0)
+        hi_cap = p99 + 3.0 * span
+        lo_cap = p1 - 3.0 * span
+        if float(np.max(finite)) > hi_cap or float(np.min(finite)) < lo_cap:
+            Z = np.where((Z > hi_cap) | (Z < lo_cap), np.nan, Z)
+    return Z
+
+
+def plot_surface_3d(
+    expressions: tuple[Expr, ...],
+    vars_2d: tuple[Symbol, Symbol],
+    bounds_2d: tuple[tuple[float, float], tuple[float, float]],
+    output_path: Path | None = None,
+) -> dict[str, Any]:
+    """Plot one or more 3D surfaces z = f(x, y) over [x_min, x_max] x [y_min, y_max] to PNG."""
+    (x_min, x_max), (y_min, y_max) = bounds_2d
+    if x_min >= x_max or y_min >= y_max:
+        raise ValueError("3D graph bounds must have lower bound < upper bound.")
+
+    var_x, var_y = vars_2d
+    gx = np.linspace(x_min, x_max, 90)
+    gy = np.linspace(y_min, y_max, 90)
+    X, Y = np.meshgrid(gx, gy)
+
+    sampled = [_sample_surface_grid(expr, var_x, var_y, X, Y) for expr in expressions]
+    total_points = sum(int(np.sum(np.isfinite(z))) for z in sampled)
+    if total_points == 0:
+        raise ValueError("No real finite points found in the specified 3D domain to plot.")
+
+    out_file = resolve_output_path(output_path, prefix="surface3d")
+    fig = plt.figure(figsize=(9, 6), dpi=150)
+    ax = fig.add_subplot(111, projection="3d")
+
+    cmaps = ("viridis", "plasma", "coolwarm")
+    summaries: list[dict[str, Any]] = []
+    all_finite = np.concatenate([z[np.isfinite(z)] for z in sampled if np.any(np.isfinite(z))])
+    z_low, z_high = float(np.min(all_finite)), float(np.max(all_finite))
+    if z_low == z_high:
+        z_low, z_high = z_low - 1.0, z_high + 1.0
+
+    for idx, (expr, Z) in enumerate(zip(expressions, sampled)):
+        finite = Z[np.isfinite(Z)]
+        label = format_math(expr)
+        if finite.size:
+            surf = ax.plot_surface(
+                X,
+                Y,
+                Z,
+                cmap=cmaps[idx % len(cmaps)],
+                edgecolor="none",
+                alpha=0.88 if len(expressions) > 1 else 0.94,
+            )
+            if idx == 0:
+                fig.colorbar(surf, ax=ax, shrink=0.72, pad=0.08, label="z")
+                if float(np.ptp(finite)) > 1e-9:
+                    ax.contour(
+                        X,
+                        Y,
+                        Z,
+                        zdir="z",
+                        offset=z_low,
+                        levels=10,
+                        cmap=cmaps[0],
+                        alpha=0.45,
+                    )
+        summaries.append(
+            {
+                "expr": expr,
+                "label": label,
+                "points": int(finite.size),
+                "min_z": round(float(np.min(finite)), 4) if finite.size else None,
+                "max_z": round(float(np.max(finite)), 4) if finite.size else None,
+            }
+        )
+
+    ax.set_xlim(x_min, x_max)
+    ax.set_ylim(y_min, y_max)
+    ax.set_zlim(z_low, z_high)
+    ax.set_xlabel(str(var_x))
+    ax.set_ylabel(str(var_y))
+    ax.set_zlabel("z")
+    title = ",  ".join(f"z = {s['label']}" for s in summaries)
+    ax.set_title(title if len(title) <= 65 else f"3D Surface Plot ({len(summaries)} surfaces)")
+    fig.tight_layout()
+    fig.savefig(out_file)
+    plt.close(fig)
+
+    return {
+        "image_path": str(out_file.resolve()),
+        "x_range": (x_min, x_max),
+        "y_range": (y_min, y_max),
+        "variables": vars_2d,
+        "total_points": total_points,
+        "surfaces": summaries,
     }

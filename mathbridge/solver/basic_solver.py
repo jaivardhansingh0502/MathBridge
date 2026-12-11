@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 from typing import Any
 
-from sympy import Add, Eq, Integral, Mul, N, Symbol, diff, exp, expand, factor, integrate, simplify, solve
+from sympy import Add, Derivative, Eq, Integral, Mul, N, Symbol, checkodesol, classify_ode, diff, dsolve, exp, expand, factor, integrate, limit, oo, series, simplify, solve
+from sympy.calculus.util import AccumBounds
 
 from mathbridge.classifier.problem_classifier import ProblemClassification
 from mathbridge.parser.expression_parser import ParsedProblem
@@ -195,11 +196,147 @@ def _solve_multi_integral(
     )
 
 
+def _solve_limit(problem: ParsedProblem, classification: ProblemClassification) -> SolveResult:
+    """Evaluate one- or two-sided symbolic limits cleanly, detecting DNE jump/oscillating cases."""
+    var = problem.target_var or Symbol("x")
+    point = problem.limit_point
+    direction = problem.limit_dir
+    expr = problem.lhs
+
+    def _is_dne(val) -> bool:
+        return isinstance(val, AccumBounds) or str(val) in {"nan", "zoo"}
+
+    def _values_equal(a, b) -> bool:
+        if a in (oo, -oo) or b in (oo, -oo):
+            return a == b
+        return simplify(a - b) == 0
+
+    if direction == "+-" and point not in (oo, -oo):
+        left_val = simplify(limit(expr, var, point, dir="-"))
+        right_val = simplify(limit(expr, var, point, dir="+"))
+        if _is_dne(left_val) or _is_dne(right_val) or not _values_equal(left_val, right_val):
+            return SolveResult(
+                category="limit",
+                label=classification.label,
+                answer=None,
+                extra={
+                    "variable": var,
+                    "point": point,
+                    "direction": direction,
+                    "exists": False,
+                    "left": left_val,
+                    "right": right_val,
+                },
+            )
+        return SolveResult(
+            category="limit",
+            label=classification.label,
+            answer=right_val,
+            extra={
+                "variable": var,
+                "point": point,
+                "direction": direction,
+                "exists": True,
+                "left": left_val,
+                "right": right_val,
+            },
+        )
+
+    sym_dir = "+" if (direction == "+" or point == -oo) else "-"
+    val = simplify(limit(expr, var, point, dir=sym_dir))
+    exists = not _is_dne(val)
+    return SolveResult(
+        category="limit",
+        label=classification.label,
+        answer=val if exists else None,
+        extra={
+            "variable": var,
+            "point": point,
+            "direction": direction,
+            "exists": exists,
+            "left": val if direction == "-" else None,
+            "right": val if direction == "+" else None,
+        },
+    )
+
+
+def _solve_taylor(problem: ParsedProblem, classification: ProblemClassification) -> SolveResult:
+    """Compute finite Taylor/Maclaurin series polynomial and truncation order."""
+    var = problem.target_var or Symbol("x")
+    x0 = problem.limit_point
+    order_n = problem.series_order
+    poly_part = simplify(series(problem.lhs, var, x0=x0, n=order_n).removeO())
+    return SolveResult(
+        category="taylor",
+        label=classification.label,
+        answer=poly_part,
+        extra={
+            "variable": var,
+            "center": x0,
+            "order": order_n,
+        },
+    )
+
+
+def _solve_ode(problem: ParsedProblem, classification: ProblemClassification) -> SolveResult:
+    """Solve 1st/higher-order ODEs (and optional IVPs) via SymPy dsolve."""
+    eq = Eq(problem.lhs, problem.rhs)
+    func = problem.ode_func
+    ics = problem.ode_ics
+
+    try:
+        hints = classify_ode(eq, func)
+    except Exception:
+        hints = ()
+
+    raw_sol = dsolve(eq, func=func, ics=ics)
+    if isinstance(raw_sol, list):
+        raw_sol = raw_sol[0]
+    sol_eq = Eq(raw_sol.lhs, simplify(raw_sol.rhs))
+    return SolveResult(
+        category="ode",
+        label=classification.label,
+        answer=sol_eq,
+        extra={
+            "eq": eq,
+            "func": func,
+            "ics": ics,
+            "order": problem.ode_order,
+            "hints": hints,
+        },
+    )
+
+
 def solve_basic_problem(
     problem: ParsedProblem,
     classification: ProblemClassification,
 ) -> SolveResult:
-    """Solve a graph, matrix op, multiple integral, integral, partial/derivative, system, equation, or expression."""
+    """Solve a graph, ODE, limit, series, matrix op, integral, derivative, equation, or expression."""
+    if classification.category == "ode":
+        return _solve_ode(problem, classification)
+
+    if classification.category == "limit":
+        return _solve_limit(problem, classification)
+
+    if classification.category == "taylor":
+        return _solve_taylor(problem, classification)
+
+    if classification.category == "graph3d":
+        from mathbridge.graphing.plotter import plot_surface_3d
+
+        vars_2d = (problem.variables[0], problem.variables[1])
+        plot_data = plot_surface_3d(
+            problem.graph_exprs,
+            vars_2d,
+            problem.graph3d_bounds,
+        )
+        return SolveResult(
+            category="graph3d",
+            label=classification.label,
+            answer=plot_data["image_path"],
+            extra=plot_data,
+        )
+
     if classification.category == "graph":
         from mathbridge.graphing.plotter import plot_expressions
 

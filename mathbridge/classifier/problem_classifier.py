@@ -94,6 +94,48 @@ _MATRIX_LABELS = {
 
 def classify_problem(problem: ParsedProblem) -> ProblemClassification:
     """Determine what kind of math problem the user entered."""
+    if problem.operation == "ode":
+        order = problem.ode_order
+        order_name = {1: "1st-Order", 2: "2nd-Order", 3: "3rd-Order"}.get(order, f"{order}th-Order")
+        ivp = " (IVP)" if problem.ode_ics else ""
+        return ProblemClassification(
+            category="ode",
+            label=f"{order_name} Differential Equation{ivp}",
+            has_square=False,
+        )
+
+    if problem.operation == "limit":
+        label = "One-Sided Limit" if problem.limit_dir in {"+", "-"} else "Limit Evaluation"
+        return ProblemClassification(
+            category="limit",
+            label=label,
+            has_square=False,
+        )
+
+    if problem.operation == "taylor":
+        label = (
+            "Maclaurin Series Expansion"
+            if problem.limit_point == 0
+            else "Taylor Series Expansion"
+        )
+        return ProblemClassification(
+            category="taylor",
+            label=label,
+            has_square=False,
+        )
+
+    if problem.operation == "graph3d":
+        label = (
+            "3D Multi-Surface Graph"
+            if len(problem.graph_exprs) > 1
+            else "3D Surface Graph"
+        )
+        return ProblemClassification(
+            category="graph3d",
+            label=label,
+            has_square=False,
+        )
+
     if problem.operation == "graph":
         label = (
             "2D Multi-Curve Graph"

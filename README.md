@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)
 ![SymPy](https://img.shields.io/badge/Engine-SymPy-3B5526)
-![Tests](https://img.shields.io/badge/Tests-2%2C692%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-2%2C756%20passing-brightgreen)
 ![Milestone](https://img.shields.io/badge/Status-Milestone%201%20Complete%20(v0.1)-brightgreen)
 
 </div>
@@ -32,11 +32,13 @@
 | **Equality Checks** | `3^2 + 4^2 = 5^2` | Verifies symbolic or numeric identities (`True` / `False`) |
 | **Differentiation** | `diff x^3 * sin(x)`, `d/dx e^(2x)`, `diff (x^2 + 1)^4` | Power, Product, Quotient, Chain, Trig, Inverse Trig, Exp/Log & Log-Diff rules + finite-difference verification |
 | **Partial Differentiation** | `partial x^2*y + y^3`, `partial x^3*y^2 wrt x, y` | Single-variable, full gradient (`∂f/∂x, ∂f/∂y`), and mixed higher-order partials |
-| **Integration** | `integrate x*cos(x)`, `integrate 2x*cos(x^2)`, `integrate sin(x) from 0 to pi` | Indefinite & definite, u-substitution, IBP (LIATE), textbook $e^{kx}(k\,f + f')$ cancellation, FTC + derivative verification |
-| **Double Integration** | `double integrate x*y`, `double integrate x*y from x = 0 to y, y = 0 to 1` | Indefinite & definite iterated integrals, rectangular & variable-bound regions + 2D quadrature verification |
-| **Triple & Multiple Integration** | `triple integrate x*y*z`, `quadruple integrate x*y*z*w`, `integrate ... dx dy dz` | 3D, 4D & $N$-fold iterated integrals, auto-ordered variable regions & $O(N)$ / 3D quadrature verification |
+| **Integration** | `integrate x*cos(x)`, `integrate 2x*cos(x^2)`, `integrate sin(x) from 0 to pi` | Indefinite & definite, u-substitution, IBP (LIATE), textbook $e^{kx}(k\,f + f')$ cancellation, auto curve/area PNG plot & FTC verification |
+| **Double Integration** | `double integrate x*y`, `double integrate x*y from x = 0 to y, y = 0 to 1` | Indefinite & definite iterated integrals, rectangular & variable-bound regions, auto 2D region + 3D surface PNG plot & quadrature verification |
+| **Triple & Multiple Integration** | `triple integrate x*y*z`, `quadruple integrate x*y*z*w`, `integrate ... dx dy dz` | 3D, 4D & $N$-fold iterated integrals, auto 3D volume/field PNG plot & $O(N)$ / 3D quadrature verification |
+| **Limits & Taylor Series** | `limit sin(x)/x as x -> 0`, `limit 1/x as x -> 0+`, `taylor cos(x) degree 4` | Two-sided, one-sided, infinity & DNE detection; Taylor/Maclaurin series + derivative verification |
+| **Differential Equations (ODEs)** | `y' + 2y = 0`, `y'' + y = 0, y(0) = 1, y'(0) = 0`, `dy/dx = 3*x^2` | 1st/2nd/higher-order ODEs & Initial Value Problems via `dsolve` + `checkodesol` verification |
 | **Matrices & Linear Algebra** | `det [[1, 2], [3, 4]]`, `inv [4, 7; 2, 6]`, `eigenvalues [[2, 1], [1, 2]]`, `solve [[2, 1], [1, 3]] * x = [[5], [5]]` | Determinant, inverse, transpose, RREF, rank, trace, eigenvalues/vectors, arithmetic & `Ax = b` systems |
-| **2D Function Graphing** | `plot sin(x)`, `graph y = x^2 - 4 from -5 to 5`, `plot sin(x), cos(x) from -pi to pi` | Single/multi-curve plots, asymptote/domain-gap handling, y-intercepts & PNG export |
+| **2D & 3D Function Graphing** | `plot sin(x)`, `plot sin(x), cos(x) from -pi to pi`, `plot3d sin(x)*cos(y) from -pi to pi` | 2D single/multi-curve plots, 3D surface mesh & contour plots, asymptote/domain-gap handling & PNG export |
 | **Clean Formatting** | `√`, `∛`, `²`, `³`, `≈` | Readable Unicode math output + decimal approximations for radical/complex roots |
 
 ---
@@ -114,6 +116,10 @@ Verified : True
 | `plot sin((x - 2)^(-1))` | ![Rapid Singularity](docs/graphs/06_rapid_singularity.png) |
 | `plot sqrt(25 - x^2), -sqrt(25 - x^2) from -5 to 5` | ![Circle Radicals](docs/graphs/07_circle_radicals.png) |
 | `plot e^x, ln(x) from 0.1 to 4` | ![Exponential and Log](docs/graphs/08_exp_and_ln.png) |
+| `integrate sin(x) from 0 to pi` (auto-plot) | ![Definite Integral Area](docs/graphs/09_definite_integral_area.png) |
+| `double integrate x*y from x = 0 to sqrt(1 - y^2), y = 0 to 1` (auto-plot) | ![Double Integral Region & Surface](docs/graphs/10_double_integral_region_3d.png) |
+| `triple integrate x*y*z from x = 0 to 1, y = 0 to 1 - x, z = 0 to 1 - x - y` (auto-plot) | ![Triple Integral 3D Volume](docs/graphs/11_triple_integral_volume.png) |
+| `plot3d sin(x)*cos(y) from -pi to pi` | ![3D Surface Mesh](docs/graphs/12_surface_3d_sin_cos.png) |
 
 ---
 
@@ -126,8 +132,10 @@ Verified : True
 - **Integration:** `integrate x*cos(x)` · `integrate 2x * cos(x^2) dx` · `integrate sin(x) from 0 to pi`
 - **Double Integration:** `double integrate x*y` · `integrate x*sin(y) dx dy` · `double integrate 1 from x = 0 to 1, y = 0 to sqrt(1 - x^2)`
 - **Triple & Multiple Integration:** `triple integrate x*y*z` · `triple integrate x*y*z from x = 0 to 1, y = 0 to 1 - x, z = 0 to 1 - x - y` · `quadruple integrate x*y*z*w`
+- **Limits & Taylor Series:** `limit sin(x)/x as x -> 0` · `limit 1/x as x -> 0+` · `taylor sin(x) order 6` · `taylor ln(x) around x = 1 order 4`
+- **ODEs:** `y' + 2y = 0, y(0) = 3` · `y'' + y = 0, y(0) = 1, y'(0) = 0` · `dy/dx = 3*x^2`
 - **Matrices:** `det [[1, 2], [3, 4]]` · `inv [4, 7; 2, 6]` · `rref [[1, 2, 3], [2, 4, 6]]` · `eigenvalues [[2, 1], [1, 2]]` · `solve [[2, 1], [1, 3]] * x = [[5], [5]]`
-- **2D Graphing:** `plot sin(x)` · `graph y = x^2 - 4 from -5 to 5` · `plot sin(x), cos(x) from -pi to pi`
+- **2D & 3D Graphing:** `plot sin(x)` · `plot sin(x), cos(x) from -pi to pi` · `plot3d sin(x)*cos(y) from -pi to pi` · `plot z = x^2 - y^2 from x = -3 to 3, y = -3 to 3`
 
 ---
 
@@ -136,20 +144,20 @@ Verified : True
 ```text
 MathBridge/
 ├── docs/
-│   └── graphs/                  # Sample exported 2D graph PNG renders
+│   └── graphs/                  # Sample exported 2D, 3D & integral PNG renders
 ├── mathbridge/
-│   ├── main.py                  # Interactive terminal CLI entry point
+│   ├── main.py                  # Interactive terminal CLI entry point (with auto-plot)
 │   ├── parser/                  # Expression & command parsing (SymPy transformations)
 │   ├── classifier/              # Problem type & polynomial degree detection
-│   ├── solver/                  # Symbolic solving engine (SymPy + textbook cancellation)
-│   ├── graphing/                # 2D Matplotlib function plotting & PNG export
+│   ├── solver/                  # Symbolic solving engine (SymPy, ODEs, limits, series)
+│   ├── graphing/                # 2D curves, 3D surfaces & 1D/2D/3D integral Matplotlib plotters
 │   ├── steps/                   # Step-by-step tutor + Unicode math formatter
-│   └── verification/            # Independent substitution, quadrature & finite-difference checks
-├── tests/                       # 2,692 automated pytest cases
+│   └── verification/            # Independent substitution, quadrature, ODE & limit checks
+├── tests/                       # 2,756 automated pytest cases
 └── requirements.txt             # Minimal Python dependencies (sympy, pytest, matplotlib)
 ```
 
-### Automated Test Suite (`2,692 passing`)
+### Automated Test Suite (`2,756 passing`)
 
 | Test File | Scope | Cases |
 | :--- | :--- | :--- |
@@ -163,6 +171,10 @@ MathBridge/
 | `tests/test_multi_integration.py` | 200+ triple, quadruple, 5-fold, tetrahedral & paraboloid volume tests | 210 |
 | `tests/test_matrix.py` | 200+ random float & symbolic matrix tests (`det`, `inv`, `rref`, `eigen`, `Ax = b`) | 211 |
 | `tests/test_graphing.py` | 2D single/multi-curve plots, domain gaps, asymptotes, validation & PNG verification | 112 |
+| `tests/test_3d_graphing.py` | 3D surface mesh & contour plots (`plot3d`, `graph3d`, `plot z = ...`) & validation | 16 |
+| `tests/test_integral_plotting.py` | Auto-generated shaded-area, 2D region/3D surface & 3D volume plots on solve | 9 |
+| `tests/test_limits_and_series.py` | Two-sided, one-sided, infinity & DNE limits + Taylor/Maclaurin expansions | 24 |
+| `tests/test_ode.py` | 1st/2nd/higher-order ODEs, IVPs & `checkodesol` verification | 15 |
 | `tests/test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_setup.py` | Core unit, formatting, validation & edge-case tests | 34 |
 
 ---
@@ -204,7 +216,7 @@ python -m pytest
   - Modular architecture (`parser → classifier → solver → steps → verification`)
   - Algebra, systems of equations, degree-aware polynomials & Unicode formatting
   - Differentiation, partial differentiation, indefinite & definite integration
-  - **2,692 passing automated tests** (including double, triple, N-fold, 200+ matrix & 112 2D graphing cases)
+  - **2,756 passing automated tests** (including double/triple/N-fold + auto-plot, 200+ matrices, 2D & 3D graphing, limits, series & ODEs)
 - [ ] **Milestone 2:** Handwriting Recognition (image preprocessing + math OCR / LaTeX)
 - [ ] **Milestone 3:** End-to-End Pipeline (Image → Recognition → Solver → Verification)
 - [ ] **Milestone 4:** FastAPI Backend & Structured JSON API

@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from sympy import E, Expr, N, Pow, Symbol, acos, asin, atan, csc, nan, oo, pi, zoo
+from sympy import Derivative, E, Expr, Function, Integer, N, Pow, Symbol, acos, asin, atan, csc, nan, oo, pi, zoo
 from sympy.parsing.sympy_parser import (
     convert_xor,
     implicit_multiplication_application,
@@ -56,6 +56,13 @@ class ParsedProblem:
     graph_exprs: tuple[Expr, ...] = ()
     graph_bounds: tuple[float, float] = (-10.0, 10.0)
     graph_bounds_explicit: bool = False
+    graph3d_bounds: tuple[tuple[float, float], tuple[float, float]] = ((-5.0, 5.0), (-5.0, 5.0))
+    limit_point: Optional[Expr] = None
+    limit_dir: str = "+-"
+    series_order: int = 6
+    ode_func: Any = None
+    ode_ics: dict[Any, Expr] | None = None
+    ode_order: int = 1
 
 
 _POWER_FUNCTIONS = (
@@ -94,17 +101,18 @@ def _rewrite_function_powers(text: str) -> str:
 _INVALID_WORDS = {"undefined", "null", "none", "nan", "error"}
 
 
-def _parse_side(text: str, evaluate: bool = True) -> Expr:
+def _parse_side(text: str, evaluate: bool = True, extra_locals: dict[str, Any] | None = None) -> Expr:
     """Parse one side of a math expression or equation into a SymPy Expr."""
     cleaned = _rewrite_function_powers(text.strip())
     if not cleaned:
         raise ValueError("Expression side cannot be empty.")
     if cleaned.lower() in _INVALID_WORDS:
         raise ValueError(f"Invalid mathematical expression: '{cleaned}'.")
+    loc = {**LOCAL_DICT, **extra_locals} if extra_locals else LOCAL_DICT
     try:
         expr = parse_expr(
             cleaned,
-            local_dict=LOCAL_DICT,
+            local_dict=loc,
             transformations=TRANSFORMATIONS,
             evaluate=evaluate,
         )
@@ -363,6 +371,216 @@ def _extract_command(
     return "auto", text, (), None, None, 1
 
 
+def _parse_limit_command(text: str) -> ParsedProblem | None:
+    """Parse 'limit <expr> as <var> -> <point>[+|-]' or 'lim ...'."""
+    lim_match = re.match(r"^(?:limit|lim)\s+(.+)$", text.strip(), flags=re.IGNORECASE)
+    if not lim_match:
+        return None
+
+    body = lim_match.group(1).strip()
+    target_match = re.match(
+        r"^(.+?)(?:\s+(?:as|at)\s+|\s*,\s*)([a-zA-Z])\s*(?:->|to|=)\s*(.+)$",
+        body,
+        flags=re.IGNORECASE,
+    )
+    if not target_match:
+        raise ValueError("Limit requires a target point (e.g. 'limit sin(x)/x as x -> 0').")
+
+    expr = _parse_side(target_match.group(1).strip())
+    var = Symbol(target_match.group(2))
+    pt_raw = target_match.group(3).strip()
+
+    limit_dir = "+-"
+    if len(pt_raw) > 1 and pt_raw.endswith("+"):
+        limit_dir = "+"
+        pt_raw = pt_raw[:-1].strip()
+    elif len(pt_raw) > 1 and pt_raw.endswith("-"):
+        limit_dir = "-"
+        pt_raw = pt_raw[:-1].strip()
+
+    point_expr = _parse_side(pt_raw)
+    symbols = sorted(set(expr.free_symbols) | {var}, key=lambda sym: sym.name)
+    return ParsedProblem(
+        raw_input=text,
+        lhs=expr,
+        rhs=None,
+        equations=[],
+        variables=symbols,
+        has_equals=False,
+        has_power=expr.has(Pow),
+        has_square=False,
+        operation="limit",
+        target_var=var,
+        limit_point=point_expr,
+        limit_dir=limit_dir,
+    )
+
+
+def _parse_taylor_command(text: str) -> ParsedProblem | None:
+    """Parse 'taylor <expr> [around x = x0] [order N | degree N]'."""
+    tay_match = re.match(r"^(?:taylor|maclaurin|series)\s+(.+)$", text.strip(), flags=re.IGNORECASE)
+    if not tay_match:
+        return None
+
+    body = tay_match.group(1).strip()
+    series_order = 6
+    order_match = re.match(
+        r"^(.+?)\s+(?:(degree)|(order|terms|n))\s*=?\s*(\d+)$",
+        body,
+        flags=re.IGNORECASE,
+    )
+    if order_match:
+        body = order_match.group(1).strip()
+        raw_num = int(order_match.group(4))
+        series_order = raw_num + 1 if order_match.group(2) else raw_num
+        if series_order < 1:
+            raise ValueError("Taylor expansion order must be at least 1.")
+
+    target_var: Optional[Symbol] = None
+    center_expr: Expr = Integer(0)
+    around_match = re.match(
+        r"^(.+?)\s+(?:around|at|about)\s+(?:([a-zA-Z])\s*=\s*)?(.+)$",
+        body,
+        flags=re.IGNORECASE,
+    )
+    if around_match:
+        body = around_match.group(1).strip()
+        if around_match.group(2):
+            target_var = Symbol(around_match.group(2))
+        center_expr = _parse_side(around_match.group(3).strip())
+
+    expr = _parse_side(body)
+    symbols = sorted(expr.free_symbols, key=lambda sym: sym.name)
+    if target_var is None:
+        if len(symbols) > 1:
+            raise ValueError("Specify the expansion variable (e.g. 'taylor sin(a*x) around x = 0').")
+        target_var = symbols[0] if symbols else Symbol("x")
+    elif target_var not in symbols:
+        symbols = sorted(set(symbols) | {target_var}, key=lambda sym: sym.name)
+
+    return ParsedProblem(
+        raw_input=text,
+        lhs=expr,
+        rhs=None,
+        equations=[],
+        variables=symbols,
+        has_equals=False,
+        has_power=expr.has(Pow),
+        has_square=False,
+        operation="taylor",
+        target_var=target_var,
+        limit_point=center_expr,
+        series_order=series_order,
+    )
+
+
+def _parse_graph3d_command(text: str) -> ParsedProblem | None:
+    """Parse 'plot3d ...', 'graph3d ...', 'draw3d ...', or 'plot z = ...'."""
+    stripped = text.strip()
+    m3d = re.match(r"^(?:plot3d|graph3d|draw3d|surface)\s+(.+)$", stripped, flags=re.IGNORECASE)
+    if not m3d:
+        m2_z = re.match(r"^(?:plot|graph|draw)\s+(?:z|f\s*\(\s*[a-zA-Z]\s*,\s*[a-zA-Z]\s*\))\s*=\s*(.+)$", stripped, flags=re.IGNORECASE)
+        if not m2_z:
+            return None
+        body = m2_z.group(1).strip()
+    else:
+        body = m3d.group(1).strip()
+
+    x_bounds = (-5.0, 5.0)
+    y_bounds = (-5.0, 5.0)
+    bounds_explicit = False
+    bounds_match = re.match(r"^(.+?)\s+from\s+(.+)$", body, flags=re.IGNORECASE)
+    raw_bounds_text = None
+    if bounds_match:
+        body = bounds_match.group(1).strip()
+        raw_bounds_text = bounds_match.group(2).strip()
+        bounds_explicit = True
+
+    raw_curves = _split_top_level(body)
+    parsed_curves: list[Expr] = []
+    all_symbols: set[Symbol] = set()
+    for curve in raw_curves:
+        cleaned = re.sub(
+            r"^(?:z|f\s*\(\s*[a-zA-Z]\s*,\s*[a-zA-Z]\s*\))\s*=\s*",
+            "",
+            curve.strip(),
+        )
+        if "=" in cleaned:
+            raise ValueError("3D surface plotting expects 'z = <expr>' or '<expr>' (not general equations).")
+        expr = _parse_side(cleaned)
+        parsed_curves.append(expr)
+        all_symbols |= set(expr.free_symbols)
+
+    if len(all_symbols) > 2:
+        raise ValueError(
+            "3D surface plotting supports at most two variables (e.g. 'plot3d sin(x)*cos(y)')."
+        )
+
+    symbols = sorted(all_symbols, key=lambda sym: sym.name)
+    if len(symbols) == 0:
+        axes = [Symbol("x"), Symbol("y")]
+    elif len(symbols) == 1:
+        other = Symbol("y") if symbols[0].name != "y" else Symbol("x")
+        axes = sorted([symbols[0], other], key=lambda sym: sym.name)
+    else:
+        axes = symbols
+
+    if raw_bounds_text is not None:
+        segments = _split_top_level(raw_bounds_text)
+        if len(segments) == 1 and "=" not in segments[0]:
+            single_m = re.match(r"^(.+?)\s+to\s+(.+)$", segments[0].strip(), flags=re.IGNORECASE)
+            if not single_m:
+                raise ValueError("3D graph range requires bounds like 'from -4 to 4' or 'from x = -3 to 3, y = -3 to 3'.")
+            try:
+                lo = float(complex(N(_parse_side(single_m.group(1)))).real)
+                hi = float(complex(N(_parse_side(single_m.group(2)))).real)
+            except Exception as exc:
+                raise ValueError("3D graph bounds must be real numbers.") from exc
+            if lo >= hi:
+                raise ValueError(f"Graph lower bound ({lo}) must be less than upper bound ({hi}).")
+            x_bounds = (lo, hi)
+            y_bounds = (lo, hi)
+        else:
+            bound_map: dict[Symbol, tuple[float, float]] = {}
+            for seg in segments:
+                seg_m = re.match(
+                    r"^(?:([a-zA-Z])\s*=\s*)?(.+?)\s+to\s+(.+)$",
+                    seg.strip(),
+                    flags=re.IGNORECASE,
+                )
+                if not seg_m or seg_m.group(1) is None:
+                    raise ValueError(
+                        "3D per-axis bounds must specify variables (e.g. 'from x = -3 to 3, y = -2 to 2')."
+                    )
+                sym = Symbol(seg_m.group(1))
+                try:
+                    lo = float(complex(N(_parse_side(seg_m.group(2)))).real)
+                    hi = float(complex(N(_parse_side(seg_m.group(3)))).real)
+                except Exception as exc:
+                    raise ValueError("3D graph bounds must be real numbers.") from exc
+                if lo >= hi:
+                    raise ValueError(f"Graph lower bound ({lo}) must be less than upper bound ({hi}).")
+                bound_map[sym] = (lo, hi)
+            x_bounds = bound_map.get(axes[0], x_bounds)
+            y_bounds = bound_map.get(axes[1], y_bounds)
+
+    return ParsedProblem(
+        raw_input=text,
+        lhs=parsed_curves[0],
+        rhs=None,
+        equations=[],
+        variables=axes,
+        has_equals=False,
+        has_power=any(expr.has(Pow) for expr in parsed_curves),
+        has_square=False,
+        operation="graph3d",
+        graph_exprs=tuple(parsed_curves),
+        graph_bounds=x_bounds,
+        graph_bounds_explicit=bounds_explicit,
+        graph3d_bounds=(x_bounds, y_bounds),
+    )
+
+
 def _parse_graph_command(text: str) -> ParsedProblem | None:
     """Parse 'plot ...', 'graph ...', or 'draw ...' with optional 'from a to b'."""
     graph_match = re.match(r"^(?:plot|graph|draw)\s+(.+)$", text.strip(), flags=re.IGNORECASE)
@@ -420,11 +638,137 @@ def _parse_graph_command(text: str) -> ParsedProblem | None:
     )
 
 
+def _parse_ode_command(text: str) -> ParsedProblem | None:
+    """Parse ordinary differential equations like 'y'' + 2y = 0', 'dy/dx = x*y', or 'ode y' + y = 0, y(0) = 1'."""
+    stripped = text.strip()
+    ode_prefix = re.match(r"^(?:ode|dsolve|solve\s+ode|solve)\s+(.+)$", stripped, flags=re.IGNORECASE)
+    body = ode_prefix.group(1).strip() if ode_prefix else stripped
+
+    has_prime = bool(re.search(r"[a-zA-Z]'+", body))
+    leibniz_match = re.search(r"d(?:\^?(\d+))?([a-zA-Z])\s*/\s*d([a-zA-Z])(?:\^?\1)?", body)
+    explicit_ode = bool(re.match(r"^(?:ode|dsolve|solve\s+ode)\s+", stripped, flags=re.IGNORECASE))
+    if not (explicit_ode or (("=" in body) and (has_prime or leibniz_match))):
+        return None
+    if "[" in body:
+        return None
+
+    segments = [seg.strip() for seg in re.split(r"[;,]", body) if seg.strip()]
+    if not segments or "=" not in segments[0]:
+        raise ValueError("ODE solver expects an equation (e.g. 'y'' + 2y = 0' or 'dy/dx = x*y').")
+
+    eq_text = segments[0]
+    if eq_text.count("=") != 1:
+        raise ValueError("ODE equation must contain a single '=' sign.")
+
+    if leibniz_match:
+        dep_name = leibniz_match.group(2)
+        indep_name = leibniz_match.group(3)
+    else:
+        prime_m = re.search(r"([a-zA-Z])'+", eq_text)
+        dep_name = prime_m.group(1) if prime_m else "y"
+        if re.search(r"\bt\b", eq_text) and not re.search(r"\bx\b", eq_text):
+            indep_name = "t"
+        else:
+            indep_name = "x"
+
+    indep_sym = Symbol(indep_name)
+    dep_cls = Function(dep_name)
+    dep_applied = dep_cls(indep_sym)
+
+    def _rewrite_ode_side(side_text: str) -> str:
+        s = re.sub(
+            rf"(?<=\d|\))(?={re.escape(dep_name)}'+)",
+            "*",
+            side_text.strip(),
+        )
+        s = re.sub(
+            rf"d\^(\d+){re.escape(dep_name)}\s*/\s*d{re.escape(indep_name)}\^\1",
+            lambda m: f"Derivative({dep_name}({indep_name}), {indep_name}, {m.group(1)})",
+            s,
+        )
+        s = re.sub(
+            rf"d(\d+){re.escape(dep_name)}\s*/\s*d{re.escape(indep_name)}\1",
+            lambda m: f"Derivative({dep_name}({indep_name}), {indep_name}, {m.group(1)})",
+            s,
+        )
+        s = re.sub(
+            rf"\bd{re.escape(dep_name)}\s*/\s*d{re.escape(indep_name)}\b",
+            f"Derivative({dep_name}({indep_name}), {indep_name})",
+            s,
+        )
+        s = re.sub(
+            rf"\b{re.escape(dep_name)}('''|''|')",
+            lambda m: f"Derivative({dep_name}({indep_name}), {indep_name}"
+            + (f", {len(m.group(1))})" if len(m.group(1)) > 1 else ")"),
+            s,
+        )
+        s = re.sub(rf"(?<=\d|\))(?={re.escape(dep_name)}\b)", "*", s)
+        s = re.sub(
+            rf"(?<![a-zA-Z_]){re.escape(dep_name)}(?![a-zA-Z_(])",
+            f"{dep_name}({indep_name})",
+            s,
+        )
+        return s
+
+    lhs_str, rhs_str = eq_text.split("=", 1)
+    extra_loc = {dep_name: dep_cls, "Derivative": Derivative}
+    lhs_expr = _parse_side(_rewrite_ode_side(lhs_str), extra_locals=extra_loc)
+    rhs_expr = _parse_side(_rewrite_ode_side(rhs_str), extra_locals=extra_loc)
+
+    ics_dict: dict[Any, Expr] = {}
+    for ic_seg in segments[1:]:
+        ic_m = re.match(
+            r"^([a-zA-Z])('*)\s*\(\s*([^)]+)\s*\)\s*=\s*(.+)$",
+            ic_seg,
+        )
+        if not ic_m or ic_m.group(1) != dep_name:
+            raise ValueError(
+                f"Invalid initial condition '{ic_seg}' (expected e.g. '{dep_name}(0) = 1' or '{dep_name}'(0) = 0')."
+            )
+        deriv_order = len(ic_m.group(2))
+        ic_pt = _parse_side(ic_m.group(3))
+        ic_val = _parse_side(ic_m.group(4))
+        key = dep_applied.diff(indep_sym, deriv_order).subs(indep_sym, ic_pt) if deriv_order > 0 else dep_applied.subs(indep_sym, ic_pt)
+        ics_dict[key] = ic_val
+
+    deriv_orders = [
+        d.derivative_count for d in (lhs_expr.atoms(Derivative) | rhs_expr.atoms(Derivative))
+    ]
+    ode_order = max(deriv_orders) if deriv_orders else 1
+    return ParsedProblem(
+        raw_input=text,
+        lhs=lhs_expr,
+        rhs=rhs_expr,
+        equations=[(lhs_expr, rhs_expr)],
+        variables=[indep_sym],
+        has_equals=True,
+        has_power=lhs_expr.has(Pow) or rhs_expr.has(Pow),
+        has_square=False,
+        operation="ode",
+        target_var=indep_sym,
+        ode_func=dep_applied,
+        ode_ics=ics_dict or None,
+        ode_order=ode_order,
+    )
+
+
 def parse_math_input(raw_input: str) -> ParsedProblem:
     """Parse an expression, graph/matrix/calculus command, single equation, or system."""
     text = raw_input.strip()
     if not text:
         raise ValueError("Please enter a mathematical expression or equation.")
+
+    limit_problem = _parse_limit_command(text)
+    if limit_problem is not None:
+        return limit_problem
+
+    taylor_problem = _parse_taylor_command(text)
+    if taylor_problem is not None:
+        return taylor_problem
+
+    graph3d_problem = _parse_graph3d_command(text)
+    if graph3d_problem is not None:
+        return graph3d_problem
 
     graph_problem = _parse_graph_command(text)
     if graph_problem is not None:
@@ -451,6 +795,10 @@ def parse_math_input(raw_input: str) -> ParsedProblem:
             matrix_op=matrix_op,
             matrix_rhs=matrix_rhs,
         )
+
+    ode_problem = _parse_ode_command(text)
+    if ode_problem is not None:
+        return ode_problem
 
     operation, body, wrt_vars, limits, multi_limits, order = _extract_command(text)
     if operation in {"diff", "partial", "integrate", "double_integrate", "multi_integrate"}:
