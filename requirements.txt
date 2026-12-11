@@ -1,3 +1,5 @@
 sympy>=1.14
 pytest>=9.0
 matplotlib>=3.10
+opencv-python>=4.10
+pillow>=11.0
