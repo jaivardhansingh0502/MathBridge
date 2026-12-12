@@ -33,6 +33,11 @@ from mathbridge.verification.verifier import verify_solution
         (r"\begin{vmatrix} 5 & 2 \\ 1 & 4 \end{vmatrix}", "18"),
         (r"y'' + y = 0, y(0) = 1, y'(0) = 0", None),
         (r"\frac{dy}{dx} + 2y = 0, y(0) = 3", None),
+        (r"\frac{d^{2}y}{dx^{2}} + y = 0", None),
+        (r"\frac{d^{2}}{dx^{2}}(x^{4})", "12*x**2"),
+        (r"\log_{2}(8)", "3"),
+        (r"\log_{10}(x)", "log(x)/log(10)"),
+        (r"|x - 2| = 3", None),
     ],
 )
 def test_latex_translator_end_to_end_solves_and_verifies(
@@ -70,6 +75,7 @@ def test_latex_matrix_and_cli_integration(monkeypatch, tmp_path) -> None:
         "$$   $$",
         r"\frac{1}{2",
         r"\sqrt[3{x}",
+        r"\unknownfoo{x}",
     ],
 )
 def test_invalid_or_empty_latex_raises_value_error(bad_latex: str) -> None:

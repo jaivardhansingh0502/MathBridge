@@ -76,3 +76,17 @@ def test_clean_blank_or_missing_image_raises_errors(tmp_path: Path) -> None:
         clean_math_image(tmp_path / "does_not_exist.png")
     with pytest.raises(ValueError, match="blank"):
         clean_math_image(blank_path)
+
+
+def test_clean_ignores_isolated_corner_dust_dots_when_cropping(tmp_path: Path) -> None:
+    noisy_path = tmp_path / "noisy_highres.png"
+    img = Image.new("RGB", (1200, 600), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    draw.line([(500, 280), (650, 280)], fill=(0, 0, 0), width=4)
+    draw.point([(10, 10), (1180, 580)], fill=(0, 0, 0))
+    img.save(noisy_path)
+
+    result = clean_math_image(noisy_path, padding=16)
+    assert result.cleaned_size[0] < 300
+    assert result.cleaned_size[1] < 100
+

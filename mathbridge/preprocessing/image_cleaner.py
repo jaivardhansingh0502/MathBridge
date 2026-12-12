@@ -54,16 +54,26 @@ def clean_math_image(
     if inverted_dark_mode:
         gray = 255 - gray
 
-    # Gentle blur removes faint camera grain before adaptive thresholding separates ink from background.
+    # Scale adaptive threshold block size with image dimensions and remove tiny 1-2px dust specks.
+    block_size = max(21, min(61, (min(orig_h, orig_w) // 18) | 1))
     blurred = cv2.GaussianBlur(gray, (3, 3), 0)
     binary = cv2.adaptiveThreshold(
         blurred,
         255,
         cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
         cv2.THRESH_BINARY,
-        blockSize=31,
+        blockSize=block_size,
         C=12,
     )
+
+    fg = (binary < 128).astype(np.uint8)
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(fg, connectivity=8)
+    if num_labels > 1:
+        areas = stats[1:, cv2.CC_STAT_AREA]
+        if int(areas.max()) >= 40:
+            for comp_id in range(1, num_labels):
+                if int(stats[comp_id, cv2.CC_STAT_AREA]) <= 9:
+                    binary[labels == comp_id] = 255
 
     ink_ys, ink_xs = np.where(binary < 128)
     if ink_ys.size == 0:

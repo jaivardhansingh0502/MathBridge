@@ -109,23 +109,35 @@ def _replace_frac(text: str) -> str:
                     den_raw, pos3 = den_grp
                     num_s = num_raw.strip()
                     den_s = den_raw.strip()
-                    # Detect derivative / partial operators written as fractions.
-                    if num_s == "d" and re.fullmatch(r"d\s*[a-zA-Z]", den_s):
-                        out.append(f"d/d{den_s[-1]} ")
-                        idx = pos3
-                        continue
+                    # Detect derivative / partial operators (1st & higher order, braced or unbraced).
+                    op_num = re.fullmatch(r"d(?:\^\s*\{?\s*(\d+)\s*\}?)?", num_s)
+                    op_den = re.fullmatch(r"d\s*([a-zA-Z])(?:\^\s*\{?\s*(\d+)\s*\}?)?", den_s)
+                    if op_num and op_den:
+                        n_ord = int(op_num.group(1) or 1)
+                        d_ord = int(op_den.group(2) or 1)
+                        if n_ord == d_ord:
+                            if n_ord == 1:
+                                out.append(f"d/d{op_den.group(1)} ")
+                            else:
+                                out.append(f"d^{n_ord}/d{op_den.group(1)}^{n_ord} ")
+                            idx = pos3
+                            continue
                     if num_s == r"\partial" and re.fullmatch(r"\\partial\s*[a-zA-Z]", den_s):
                         out.append(f"del/del{den_s[-1]} ")
                         idx = pos3
                         continue
-                    if re.fullmatch(r"d\s*[a-zA-Z]", num_s) and re.fullmatch(r"d\s*[a-zA-Z]", den_s):
-                        out.append(f"d{num_s[-1]}/d{den_s[-1]}")
-                        idx = pos3
-                        continue
-                    if re.fullmatch(r"d\^2\s*[a-zA-Z]", num_s) and re.fullmatch(r"d\s*[a-zA-Z]\^2", den_s):
-                        out.append(f"d^2{num_s[-1]}/d{den_s[-3]}^2")
-                        idx = pos3
-                        continue
+                    ode_num = re.fullmatch(r"d(?:\^\s*\{?\s*(\d+)\s*\}?)?\s*([a-zA-Z])", num_s)
+                    if ode_num and op_den:
+                        n_ord = int(ode_num.group(1) or 1)
+                        d_ord = int(op_den.group(2) or 1)
+                        if n_ord == d_ord:
+                            dep_v, indep_v = ode_num.group(2), op_den.group(1)
+                            if n_ord == 1:
+                                out.append(f"d{dep_v}/d{indep_v}")
+                            else:
+                                out.append(f"d^{n_ord}{dep_v}/d{indep_v}^{n_ord}")
+                            idx = pos3
+                            continue
                     num_tx = _translate_inline_expr(num_s)
                     den_tx = _translate_inline_expr(den_s)
                     out.append(f"(({num_tx})/({den_tx}))")
@@ -153,23 +165,77 @@ def _replace_braced_exponents(text: str) -> str:
     return "".join(out)
 
 
+def _replace_log_base(text: str) -> str:
+    """Convert \\log_{b}(x) or \\log_b{x} into log(x, b)."""
+    out: list[str] = []
+    idx = 0
+    while idx < len(text):
+        m = re.match(r"\\log\s*_", text[idx:])
+        if m:
+            pos = idx + m.end()
+            base_grp = _read_braced(text, pos)
+            if base_grp is not None:
+                base_raw, pos2 = base_grp
+            else:
+                while pos < len(text) and text[pos].isspace():
+                    pos += 1
+                if pos >= len(text):
+                    out.append(text[idx])
+                    idx += 1
+                    continue
+                base_raw, pos2 = text[pos], pos + 1
+
+            while pos2 < len(text) and text[pos2].isspace():
+                pos2 += 1
+            arg_raw: str | None = None
+            pos3 = pos2
+            if pos2 < len(text) and text[pos2] == "{":
+                arg_grp = _read_braced(text, pos2)
+                if arg_grp is not None:
+                    arg_raw, pos3 = arg_grp
+            elif pos2 < len(text) and text[pos2] == "(":
+                depth = 1
+                p = pos2 + 1
+                while p < len(text) and depth > 0:
+                    if text[p] == "(":
+                        depth += 1
+                    elif text[p] == ")":
+                        depth -= 1
+                    p += 1
+                if depth == 0:
+                    arg_raw, pos3 = text[pos2 + 1 : p - 1], p
+            else:
+                tok_m = re.match(r"[a-zA-Z0-9]+", text[pos2:])
+                if tok_m:
+                    arg_raw, pos3 = tok_m.group(0), pos2 + tok_m.end()
+
+            if arg_raw is not None:
+                out.append(f"log({_translate_inline_expr(arg_raw)}, {_translate_inline_expr(base_raw)})")
+                idx = pos3
+                continue
+        out.append(text[idx])
+        idx += 1
+    return "".join(out)
+
+
 def _replace_tokens(text: str) -> str:
     """Replace standard LaTeX operators, functions, constants, and punctuation."""
-    s = _replace_braced_exponents(text)
+    s = _replace_log_base(text)
+    s = _replace_braced_exponents(s)
     replacements = (
-        (r"\\cdot\b", "*"),
-        (r"\\times\b", "*"),
-        (r"\\div\b", "/"),
-        (r"\\infty\b", "oo"),
-        (r"\\pi\b", "pi"),
-        (r"\\theta\b", "theta"),
-        (r"\\arcsin\b", "asin"),
-        (r"\\arccos\b", "acos"),
-        (r"\\arctan\b", "atan"),
+        (r"\\cdot(?![a-zA-Z])", "*"),
+        (r"\\times(?![a-zA-Z])", "*"),
+        (r"\\div(?![a-zA-Z])", "/"),
+        (r"\\infty(?![a-zA-Z])", "oo"),
+        (r"\\(alpha|beta|gamma|delta|epsilon|theta|phi|omega|mu|sigma|pi)(?![a-zA-Z])", r"\1"),
+        (r"\\lambda(?![a-zA-Z])", "lamda"),
+        (r"\\arcsin(?![a-zA-Z])", "asin"),
+        (r"\\arccos(?![a-zA-Z])", "acos"),
+        (r"\\arctan(?![a-zA-Z])", "atan"),
         (r"\\operatorname\s*\{([^}]*)\}", r"\1"),
-        (r"\\(sin|cos|tan|sec|csc|cot|sinh|cosh|tanh|ln|log|exp|det)\b", r"\1"),
+        (r"\\(sin|cos|tan|sec|csc|cot|sinh|cosh|tanh|ln|log|exp|det)(?![a-zA-Z])", r"\1"),
         (r"\\lvert\s*(.+?)\s*\\rvert", r"abs(\1)"),
-        (r"\\left\s*\|(.+?)\\right\s*\|", r"abs(\1)"),
+        (r"\|([^|]+)\|", r"abs(\1)"),
         (r"\{", "("),
         (r"\}", ")"),
     )
@@ -306,16 +372,32 @@ def _translate_integrals(text: str) -> str | None:
 
 
 def _translate_derivatives(text: str) -> str | None:
-    """Translate \\frac{d}{dx}(...) or \\frac{\\partial}{\\partial x}(...) cleanly."""
-    # Single differential operator at the start (not an ODE with '='):
-    m = re.match(r"^\\frac\s*\{d\}\s*\{d\s*([a-zA-Z])\}\s*(.+)$", text)
-    if m and "=" not in m.group(2):
-        return f"diff {_translate_inline_expr(m.group(2))} wrt {m.group(1)}"
+    """Translate \\frac{d}{dx}(...), \\frac{d^{n}}{dx^{n}}(...), or \\frac{\\partial}{\\partial x}(...)."""
+    m = re.match(
+        r"^\\frac\s*\{d(?:\^\s*\{?\s*(\d+)\s*\}?)?\}\s*\{d\s*([a-zA-Z])(?:\^\s*\{?\s*(\d+)\s*\}?)?\}\s*(.+)$",
+        text,
+    )
+    if m and "=" not in m.group(4):
+        n_ord = int(m.group(1) or 1)
+        d_ord = int(m.group(3) or 1)
+        if n_ord == d_ord:
+            body_tx = _translate_inline_expr(m.group(4))
+            if n_ord == 1:
+                return f"diff {body_tx} wrt {m.group(2)}"
+            return f"d^{n_ord}/d{m.group(2)}^{n_ord} {body_tx}"
 
     pm = re.match(r"^\\frac\s*\{\\partial\}\s*\{\\partial\s*([a-zA-Z])\}\s*(.+)$", text)
     if pm and "=" not in pm.group(2):
         return f"partial {_translate_inline_expr(pm.group(2))} wrt {pm.group(1)}"
     return None
+
+
+def _finalize_translated(result: str) -> str:
+    """Reject any leftover unrecognized LaTeX backslash commands cleanly."""
+    leftover = re.search(r"\\[a-zA-Z]+", result)
+    if leftover:
+        raise ValueError(f"Unsupported LaTeX command: '{leftover.group(0)}'.")
+    return result
 
 
 def latex_to_mathbridge(latex: str) -> str:
@@ -330,18 +412,18 @@ def latex_to_mathbridge(latex: str) -> str:
     # Matrices (e.g., \det \begin{pmatrix} ... \end{pmatrix} or \begin{bmatrix} ... \end{bmatrix}).
     if r"\begin{" in cleaned:
         replaced = _replace_matrices(cleaned)
-        return _translate_inline_expr(replaced)
+        return _finalize_translated(_translate_inline_expr(replaced))
 
     lim_out = _translate_limits(cleaned)
     if lim_out is not None:
-        return lim_out
+        return _finalize_translated(lim_out)
 
     int_out = _translate_integrals(cleaned)
     if int_out is not None:
-        return int_out
+        return _finalize_translated(int_out)
 
     deriv_out = _translate_derivatives(cleaned)
     if deriv_out is not None:
-        return deriv_out
+        return _finalize_translated(deriv_out)
 
-    return _translate_inline_expr(cleaned)
+    return _finalize_translated(_translate_inline_expr(cleaned))
