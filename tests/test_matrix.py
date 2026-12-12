@@ -212,3 +212,20 @@ def test_200_random_float_matrix_cases(raw_input: str, expected_label: str) -> N
     assert cls.label == expected_label
     assert exp_steps.steps
     assert ok is True
+
+
+def test_flat_1d_rhs_vector_in_solve_linear() -> None:
+    output = solve_text("solve [[2, 1], [1, 3]] * x = [5, 5]")
+    assert "x1 = 2" in output
+    assert "x2 = 1" in output
+    assert "Verified : True" in output
+
+
+def test_empty_matrix_and_scalar_addition_raise_clear_errors() -> None:
+    with pytest.raises(ValueError, match="cannot be empty"):
+        solve_text("rref [[]]")
+    with pytest.raises(ValueError, match="cannot be empty"):
+        solve_text("det [[]]")
+    with pytest.raises(ValueError, match="scalars can multiply"):
+        solve_text("[[1, 2], [3, 4]] + 5")
+

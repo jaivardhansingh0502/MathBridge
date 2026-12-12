@@ -130,11 +130,17 @@ def parse_matrix_expr(text: str) -> Matrix:
             local_dict=_MATRIX_LOCAL_DICT,
             transformations=_MATRIX_TRANSFORMATIONS,
         )
+    except TypeError as exc:
+        raise ValueError(
+            "Invalid matrix operation (check dimensions — scalars can multiply a matrix, not be added or subtracted)."
+        ) from exc
     except Exception as exc:
         raise ValueError(f"Could not parse matrix expression: '{text.strip()}' ({exc})") from exc
 
     if not isinstance(value, MatrixBase):
         raise ValueError(f"Expected a matrix expression, got: '{text.strip()}'")
+    if value.rows == 0 or value.cols == 0:
+        raise ValueError("Matrix cannot be empty.")
     return Matrix(value)
 
 
@@ -166,6 +172,9 @@ def parse_matrix_command(text: str) -> tuple[str, Matrix, Any]:
         if not ax_match:
             raise ValueError("Matrix equation must have the form 'A * x = b'.")
         matrix_a = parse_matrix_expr(ax_match.group(1))
+        if re.fullmatch(r"\[[^\[\];]+\]", rhs_text):
+            flat_items = [item.strip() for item in rhs_text[1:-1].split(",") if item.strip()]
+            rhs_text = "[" + ", ".join(f"[{item}]" for item in flat_items) + "]"
         rhs_vec = parse_matrix_expr(rhs_text)
         var_name = Symbol(ax_match.group(2))
         return "solve_linear", matrix_a, (var_name, rhs_vec)
