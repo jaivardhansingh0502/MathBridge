@@ -361,6 +361,24 @@ def _verify_ode(result: SolveResult) -> bool:
     return True
 
 
+def _equation_residual_zero(lhs, rhs, subs_map) -> bool:
+    """Return True if (lhs - rhs).subs(subs_map) == 0 exactly or within float tolerance."""
+    diff_val = (lhs - rhs).subs(subs_map)
+    try:
+        if simplify(diff_val) == 0:
+            return True
+    except Exception:
+        pass
+    try:
+        c_diff = complex(N(diff_val))
+        c_lhs = complex(N(lhs.subs(subs_map)))
+        c_rhs = complex(N(rhs.subs(subs_map)))
+        scale = max(1.0, abs(c_lhs), abs(c_rhs))
+        return abs(c_diff) <= 1e-9 * scale
+    except Exception:
+        return False
+
+
 def verify_solution(problem: ParsedProblem, result: SolveResult) -> bool:
     """Check whether the calculated answer satisfies the original problem."""
     if result.category == "ode":
@@ -445,18 +463,21 @@ def verify_solution(problem: ParsedProblem, result: SolveResult) -> bool:
         if not result.answer:
             return False
         return all(
-            simplify((lhs - rhs).subs(sol)) == 0
+            _equation_residual_zero(lhs, rhs, sol)
             for sol in result.answer
             for lhs, rhs in problem.equations
         )
 
     if result.category == "equation":
-        if problem.rhs is None or not result.answer:
+        if problem.rhs is None:
+            return False
+        if result.extra.get("status") == "identity":
+            return simplify(problem.lhs - problem.rhs) == 0
+        if not result.answer:
             return False
         target = result.extra["variable"]
-        difference = problem.lhs - problem.rhs
         return all(
-            simplify(difference.subs(target, root)) == 0
+            _equation_residual_zero(problem.lhs, problem.rhs, {target: root})
             for root in result.answer
         )
 

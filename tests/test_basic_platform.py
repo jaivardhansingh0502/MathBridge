@@ -56,3 +56,41 @@ def test_equality_check() -> None:
 def test_invalid_multiple_equals_raises() -> None:
     with pytest.raises(ValueError, match="Only one '='"):
         parse_math_input("x = 2 = 3")
+
+
+def test_solve_prefix_supported_for_equations_and_systems() -> None:
+    assert "x = 3" in solve_text("solve 2x + 4 = 10")
+    out_quad = solve_text("solve x^2 - 5x + 6 = 0")
+    assert "x = 2" in out_quad and "x = 3" in out_quad and "Verified : True" in out_quad
+    out_sys = solve_text("solve x + y = 5, x - y = 1")
+    assert "x = 3,  y = 2" in out_sys and "Verified : True" in out_sys
+    with pytest.raises(ValueError, match="requires '='"):
+        parse_math_input("solve 2x + 4")
+
+
+def test_algebraic_identity_vs_contradiction() -> None:
+    id_out = solve_text("x + 1 = x + 1")
+    assert "algebraic identity" in id_out
+    assert "Verified : True" in id_out
+
+    bad_out = solve_text("x + 1 = x + 5")
+    assert "Answer   : No solution" in bad_out
+    assert "Inconsistent Equation Analysis" in bad_out
+    assert "Verified : False" in bad_out
+
+
+def test_decimal_quadratic_verifies_true_and_formats_cleanly() -> None:
+    output = solve_text("0.1*x^2 + 0.3*x + 0.2 = 0")
+    assert "(a=0.1, b=0.3, c=0.2)" in output
+    assert "Verified : True" in output
+
+
+def test_abs_equation_solves_over_reals_without_crash() -> None:
+    output = solve_text("abs(x - 2) = 3")
+    assert "x = -1" in output
+    assert "x = 5" in output
+    assert "Verified : True" in output
+
+    empty_out = solve_text("abs(x) = -1")
+    assert "Answer   : No solution" in empty_out
+

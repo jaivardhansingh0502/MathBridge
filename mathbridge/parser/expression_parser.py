@@ -839,6 +839,9 @@ def parse_math_input(raw_input: str) -> ParsedProblem:
 
     chunks = _split_top_level(text)
     if len(chunks) > 1:
+        solve_prefix = re.match(r"^solve\s+(.+)$", text, flags=re.IGNORECASE)
+        if solve_prefix and "=" in solve_prefix.group(1):
+            chunks = _split_top_level(solve_prefix.group(1).strip())
         equations: list[tuple[Expr, Expr]] = []
         raw_exprs: list[Expr] = []
         all_exprs: list[Expr] = []
@@ -854,11 +857,16 @@ def parse_math_input(raw_input: str) -> ParsedProblem:
         lhs, rhs = equations[0]
         has_equals = True
     elif "=" in text:
-        lhs, rhs, raw_exprs = _parse_equation(text)
+        solve_prefix = re.match(r"^solve\s+(.+)$", text, flags=re.IGNORECASE)
+        eq_text = solve_prefix.group(1).strip() if solve_prefix else text
+        lhs, rhs, raw_exprs = _parse_equation(eq_text)
         equations = [(lhs, rhs)]
         has_equals = True
         all_exprs = [lhs, rhs]
     else:
+        solve_prefix = re.match(r"^solve\s+(.+)$", text, flags=re.IGNORECASE)
+        if solve_prefix:
+            raise ValueError("Equation solving requires '=' (e.g. 'solve 2x + 4 = 10').")
         lhs = _parse_side(text)
         rhs = None
         equations = []

@@ -48,7 +48,7 @@ def _quadratic_steps(problem: ParsedProblem, result: SolveResult) -> StepExplana
 
     steps = [
         f"Start with the equation: {format_math(problem.lhs)} = {format_math(problem.rhs)}",
-        f"Write in standard form (a{var}² + b{var} + c = 0): {format_math(diff_expr)} = 0  (a={a}, b={b}, c={c})",
+        f"Write in standard form (a{var}² + b{var} + c = 0): {format_math(diff_expr)} = 0  (a={format_math(a)}, b={format_math(b)}, c={format_math(c)})",
     ]
 
     # Check whether factoring produced genuine linear factors (not an unfactored quadratic).
@@ -79,6 +79,26 @@ def _quadratic_steps(problem: ParsedProblem, result: SolveResult) -> StepExplana
 
 def _equation_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanation:
     """Dispatch equation step generation by polynomial degree."""
+    status = result.extra.get("status")
+    if status == "identity":
+        return StepExplanation(
+            method="Algebraic Identity Verification",
+            steps=[
+                f"Start with the equation: {format_math(problem.lhs)} = {format_math(problem.rhs)}",
+                f"Subtract both sides: ({format_math(problem.lhs)}) - ({format_math(problem.rhs)}) = 0",
+                f"Both sides are identically equal for every value of {result.extra['variable']}.",
+            ],
+        )
+    if status == "contradiction":
+        return StepExplanation(
+            method="Inconsistent Equation Analysis",
+            steps=[
+                f"Start with the equation: {format_math(problem.lhs)} = {format_math(problem.rhs)}",
+                f"Subtract both sides: {format_math(simplify(problem.lhs - problem.rhs))} = 0",
+                "Non-zero constant cannot equal 0 — no solution exists.",
+            ],
+        )
+
     if len(problem.variables) != 1:
         return StepExplanation(
             method="Direct Symbolic Solve",

@@ -179,7 +179,9 @@ def solve_text(user_input: str) -> str:
         var = result.extra["variable"]
         lines.append(f"Answer   : d/d{var}[{format_math(problem.lhs)}] = {format_math(result.answer)}")
     elif result.category == "system":
-        if not result.answer:
+        if result.extra.get("status") == "identity":
+            lines.append("Answer   : All values (algebraic identity — infinitely many solutions)")
+        elif not result.answer:
             lines.append("Answer   : No solution")
         else:
             for idx, sol in enumerate(result.answer, start=1):
@@ -197,7 +199,9 @@ def solve_text(user_input: str) -> str:
         if factored != unfactored and isinstance(factored, (Mul, Pow)):
             lines.append(f"Factored : {format_math(factored)} = 0")
 
-        if not result.answer:
+        if result.extra.get("status") == "identity":
+            lines.append("Answer   : All values (algebraic identity — infinitely many solutions)")
+        elif not result.answer:
             lines.append("Answer   : No solution")
         elif len(result.answer) == 1:
             lines.extend(_format_root_line("Answer   :", var, result.answer[0]))
@@ -278,7 +282,7 @@ def main() -> None:
             rendered = solve_text(user_input)
             print(rendered)
             _open_image_if_interactive(rendered)
-        except ValueError as err:
+        except (ValueError, NotImplementedError) as err:
             print(f"Error: {err}")
         print()
 

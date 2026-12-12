@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Any
 
-from sympy import Add, Derivative, Eq, Integral, Mul, N, Symbol, checkodesol, classify_ode, diff, dsolve, exp, expand, factor, integrate, limit, oo, series, simplify, solve
+from sympy import Add, Derivative, Eq, FiniteSet, Integral, Mul, N, S, Symbol, checkodesol, classify_ode, diff, dsolve, exp, expand, factor, integrate, limit, oo, series, simplify, solve, solveset
 from sympy.calculus.util import AccumBounds
 
 from mathbridge.classifier.problem_classifier import ProblemClassification
@@ -482,13 +482,39 @@ def solve_basic_problem(
     if classification.category == "equation":
         target = problem.variables[0]
         equation = Eq(problem.lhs, problem.rhs)
-        roots = solve(equation, target)
+        diff_expr = simplify(problem.lhs - problem.rhs)
+        if diff_expr == 0:
+            return SolveResult(
+                category=classification.category,
+                label=classification.label,
+                answer=[],
+                extra={"variable": target, "factored": diff_expr, "status": "identity"},
+            )
+
+        try:
+            roots = solve(equation, target)
+        except NotImplementedError:
+            sol_set = solveset(equation, target, domain=S.Reals)
+            if isinstance(sol_set, FiniteSet):
+                roots = sorted(sol_set, key=lambda r: float(N(r)))
+            else:
+                real_var = Symbol(target.name, real=True)
+                roots = [
+                    r.subs(real_var, target)
+                    for r in solve(equation.subs(target, real_var), real_var)
+                ]
+
+        status = (
+            "solved"
+            if roots
+            else ("contradiction" if not diff_expr.free_symbols else "no_solution")
+        )
         factored = factor(problem.lhs - problem.rhs)
         return SolveResult(
             category=classification.category,
             label=classification.label,
             answer=roots,
-            extra={"variable": target, "factored": factored},
+            extra={"variable": target, "factored": factored, "status": status},
         )
 
     if classification.category == "equality_check":

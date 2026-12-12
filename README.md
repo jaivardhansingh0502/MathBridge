@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)
 ![SymPy](https://img.shields.io/badge/Engine-SymPy-3B5526)
-![Tests](https://img.shields.io/badge/Tests-2%2C785%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-2%2C789%20passing-brightgreen)
 ![Milestone](https://img.shields.io/badge/Status-Milestone%201%20Complete%20(v0.1)-brightgreen)
 
 </div>
@@ -155,11 +155,11 @@ MathBridge/
 │   ├── recognition/             # OCR LaTeX-to-MathBridge command translator
 │   ├── steps/                   # Step-by-step tutor + Unicode math formatter
 │   └── verification/            # Independent substitution, quadrature, ODE & limit checks
-├── tests/                       # 2,785 automated pytest cases
+├── tests/                       # 2,789 automated pytest cases
 └── requirements.txt             # Python dependencies (sympy, pytest, matplotlib, opencv-python, pillow)
 ```
 
-### Automated Test Suite (`2,785 passing`)
+### Automated Test Suite (`2,789 passing`)
 
 | Test File | Scope | Cases |
 | :--- | :--- | :--- |
@@ -179,7 +179,7 @@ MathBridge/
 | `tests/test_ode.py` | 1st/2nd/higher-order ODEs, IVPs & `checkodesol` verification | 15 |
 | `tests/test_preprocessing.py` | OpenCV image cleanup (Dark Mode auto-invert, RGBA white-bg, crop & pad) | 4 |
 | `tests/test_latex_translator.py` | End-to-end LaTeX-to-MathBridge translation & solve verification | 25 |
-| `tests/test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_setup.py` | Core unit, formatting, validation & edge-case tests | 34 |
+| `tests/test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_setup.py` | Core unit, formatting, validation & edge-case tests | 38 |
 
 ---
 
@@ -220,7 +220,7 @@ python -m pytest
   - Modular architecture (`parser → classifier → solver → steps → verification`)
   - Algebra, systems of equations, degree-aware polynomials & Unicode formatting
   - Differentiation, partial differentiation, indefinite & definite integration
-  - **2,785 passing automated tests** (including double/triple/N-fold + auto-plot, 200+ matrices, 2D & 3D graphing, limits, series, ODEs, OpenCV preprocessing & LaTeX translation)
+  - **2,789 passing automated tests** (including double/triple/N-fold + auto-plot, 200+ matrices, 2D & 3D graphing, limits, series, ODEs, OpenCV preprocessing & LaTeX translation)
 - [ ] **Milestone 2 (In Progress):** Handwriting Recognition (OpenCV preprocessing + LaTeX translator complete; OCR model integration next)
 - [ ] **Milestone 3:** End-to-End Pipeline (Image → Recognition → Solver → Verification)
 - [ ] **Milestone 4:** FastAPI Backend & Structured JSON API
