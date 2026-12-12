@@ -182,7 +182,7 @@ def classify_problem(problem: ParsedProblem) -> ProblemClassification:
 
     if problem.operation == "partial" or (
         problem.operation == "diff"
-        and (len(problem.variables) > 1 or len(problem.wrt_vars) > 1)
+        and (len(problem.variables) > 1 or len(set(problem.wrt_vars)) > 1)
     ):
         return ProblemClassification(
             category="partial_derivative",
@@ -191,9 +191,17 @@ def classify_problem(problem: ParsedProblem) -> ProblemClassification:
         )
 
     if problem.operation == "diff":
+        order = len(problem.wrt_vars) if len(problem.wrt_vars) > 1 else 1
+        label = (
+            "Differentiation"
+            if order == 1
+            else {2: "2nd-Order Differentiation", 3: "3rd-Order Differentiation"}.get(
+                order, f"{order}th-Order Differentiation"
+            )
+        )
         return ProblemClassification(
             category="derivative",
-            label="Differentiation",
+            label=label,
             has_square=has_square,
         )
 

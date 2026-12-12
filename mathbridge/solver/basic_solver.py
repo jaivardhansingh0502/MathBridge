@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Any
 
-from sympy import Add, Derivative, Eq, FiniteSet, Integral, Mul, N, S, Symbol, checkodesol, classify_ode, diff, dsolve, exp, expand, factor, integrate, limit, oo, series, simplify, solve, solveset
+from sympy import Abs, Add, Derivative, Eq, FiniteSet, Integral, Mul, N, S, Symbol, checkodesol, classify_ode, diff, dsolve, exp, expand, factor, integrate, limit, oo, series, simplify, solve, solveset
 from sympy.calculus.util import AccumBounds
 
 from mathbridge.classifier.problem_classifier import ProblemClassification
@@ -18,6 +18,17 @@ class SolveResult:
     label: str
     answer: Any
     extra: dict[str, Any]
+
+
+def safe_real_diff(expr, *vars_seq):
+    """Differentiate with real assumptions when Abs() appears so complex re/im branches don't leak."""
+    if not expr.has(Abs):
+        return diff(expr, *vars_seq)
+    unique_vars = {v for v in vars_seq if isinstance(v, Symbol)} | set(expr.free_symbols)
+    to_real = {v: Symbol(v.name, real=True) for v in unique_vars}
+    back = {rv: orig for orig, rv in to_real.items()}
+    real_vars = [to_real.get(v, v) for v in vars_seq]
+    return diff(expr.subs(to_real), *real_vars).subs(back)
 
 
 def match_exp_cancellation(expr, var):
@@ -429,7 +440,7 @@ def solve_basic_problem(
 
     if classification.category == "partial_derivative":
         if len(problem.wrt_vars) > 1:
-            answer = simplify(diff(problem.lhs, *problem.wrt_vars))
+            answer = simplify(safe_real_diff(problem.lhs, *problem.wrt_vars))
             return SolveResult(
                 category="partial_derivative",
                 label=classification.label,
@@ -440,7 +451,7 @@ def solve_basic_problem(
             target = problem.target_var or (
                 problem.variables[0] if problem.variables else Symbol("x")
             )
-            answer = simplify(diff(problem.lhs, target))
+            answer = simplify(safe_real_diff(problem.lhs, target))
             constants = [v for v in problem.variables if v != target]
             return SolveResult(
                 category="partial_derivative",
@@ -448,7 +459,7 @@ def solve_basic_problem(
                 answer=answer,
                 extra={"mode": "single", "variable": target, "constants": constants},
             )
-        partials = {var: simplify(diff(problem.lhs, var)) for var in problem.variables}
+        partials = {var: simplify(safe_real_diff(problem.lhs, var)) for var in problem.variables}
         return SolveResult(
             category="partial_derivative",
             label=classification.label,
@@ -460,13 +471,15 @@ def solve_basic_problem(
         target = problem.target_var or (
             problem.variables[0] if problem.variables else Symbol("x")
         )
-        raw_derivative = diff(problem.lhs, target)
+        wrt_seq = problem.wrt_vars if len(problem.wrt_vars) > 1 else (target,)
+        order = len(wrt_seq)
+        raw_derivative = safe_real_diff(problem.lhs, *wrt_seq)
         simplified_derivative = simplify(raw_derivative)
         return SolveResult(
             category="derivative",
             label=classification.label,
             answer=simplified_derivative,
-            extra={"variable": target, "raw_derivative": raw_derivative},
+            extra={"variable": target, "raw_derivative": raw_derivative, "order": order},
         )
 
     if classification.category == "system":

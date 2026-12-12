@@ -352,8 +352,27 @@ def _extract_command(
         flags=re.IGNORECASE,
     )
     if partial_prefix:
-        expr_body, wrt_vars = _parse_wrt_clause(partial_prefix.group(1).strip())
+        inner_partial = partial_prefix.group(1).strip()
+        if re.match(r"^(?:∂\s*/\s*∂|del\s*/\s*del)\s*[a-zA-Z]\s+", inner_partial, flags=re.IGNORECASE):
+            return _extract_command(inner_partial)
+        expr_body, wrt_vars = _parse_wrt_clause(inner_partial)
         return "partial", expr_body, wrt_vars, None, None, 1
+
+    d_higher_prefix = re.match(
+        r"^d\s*\^?\s*(\d+)\s*/\s*d\s*([a-zA-Z])\s*\^?\s*(\d+)\s+(.+)$",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if d_higher_prefix:
+        num_ord, var_name, den_ord, expr_body = d_higher_prefix.groups()
+        if num_ord != den_ord:
+            raise ValueError(
+                f"Derivative order mismatch ({num_ord} vs {den_ord}); expected e.g. 'd^2/dx^2 x^4'."
+            )
+        order_n = int(num_ord)
+        if order_n < 1:
+            raise ValueError("Derivative order must be at least 1.")
+        return "diff", expr_body.strip(), (Symbol(var_name),) * order_n, None, None, 1
 
     d_prefix = re.match(r"^d\s*/\s*d([a-zA-Z])\s+(.+)$", text, flags=re.IGNORECASE)
     if d_prefix:
@@ -365,7 +384,14 @@ def _extract_command(
         flags=re.IGNORECASE,
     )
     if diff_prefix:
-        expr_body, wrt_vars = _parse_wrt_clause(diff_prefix.group(1).strip())
+        inner_diff = diff_prefix.group(1).strip()
+        if re.match(
+            r"^d(?:\s*\^?\s*\d+)?\s*/\s*d\s*[a-zA-Z](?:\s*\^?\s*\d+)?\s+",
+            inner_diff,
+            flags=re.IGNORECASE,
+        ):
+            return _extract_command(inner_diff)
+        expr_body, wrt_vars = _parse_wrt_clause(inner_diff)
         return "diff", expr_body, wrt_vars, None, None, 1
 
     return "auto", text, (), None, None, 1

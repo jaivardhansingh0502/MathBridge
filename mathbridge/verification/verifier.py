@@ -3,7 +3,7 @@
 from sympy import Float, Integral, MatrixBase, N, checkodesol, diff, exp, exp_polar, eye, lambdify, oo, simplify
 
 from mathbridge.parser.expression_parser import ParsedProblem
-from mathbridge.solver.basic_solver import SolveResult
+from mathbridge.solver.basic_solver import SolveResult, safe_real_diff
 
 
 def _verify_derivative_numerically(expr, derivative, var, fixed_subs=None) -> bool:
@@ -436,15 +436,15 @@ def verify_solution(problem: ParsedProblem, result: SolveResult) -> bool:
         mode = result.extra["mode"]
         if mode == "mixed":
             wrt_vars = result.extra["wrt_vars"]
-            return simplify(diff(problem.lhs, *wrt_vars) - result.answer) == 0
+            return simplify(safe_real_diff(problem.lhs, *wrt_vars) - result.answer) == 0
         if mode == "single":
             var = result.extra["variable"]
-            if simplify(diff(problem.lhs, var) - result.answer) != 0:
+            if simplify(safe_real_diff(problem.lhs, var) - result.answer) != 0:
                 return False
             fixed = _fixed_other_vars(problem.variables, var)
             return _verify_derivative_numerically(problem.lhs, result.answer, var, fixed)
         for var, partial_ans in result.answer.items():
-            if simplify(diff(problem.lhs, var) - partial_ans) != 0:
+            if simplify(safe_real_diff(problem.lhs, var) - partial_ans) != 0:
                 return False
             fixed = _fixed_other_vars(problem.variables, var)
             if not _verify_derivative_numerically(problem.lhs, partial_ans, var, fixed):
@@ -453,10 +453,17 @@ def verify_solution(problem: ParsedProblem, result: SolveResult) -> bool:
 
     if result.category == "derivative":
         var = result.extra["variable"]
-        if simplify(diff(problem.lhs, var) - result.answer) != 0:
+        order = result.extra.get("order", 1)
+        wrt_seq = (var,) * order if order > 1 else (var,)
+        if simplify(safe_real_diff(problem.lhs, *wrt_seq) - result.answer) != 0:
             return False
-        if len(problem.variables) <= 1:
+        if order == 1 and len(problem.variables) <= 1:
             return _verify_derivative_numerically(problem.lhs, result.answer, var)
+        if order > 1 and len(problem.variables) <= 1:
+            # Numerically verify sequential derivative via order-1 step if order == 2 (central 2nd diff) or symbolic exact match.
+            first_d = safe_real_diff(problem.lhs, var)
+            if order == 2:
+                return _verify_derivative_numerically(first_d, result.answer, var)
         return True
 
     if result.category == "system":

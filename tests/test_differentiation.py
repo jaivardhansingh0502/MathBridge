@@ -90,3 +90,50 @@ def test_d_dx_and_custom_variable() -> None:
 def test_diff_rejects_equals_sign() -> None:
     with pytest.raises(ValueError, match="not an '=' equation"):
         parse_math_input("diff x^2 = 4")
+
+
+def test_real_abs_derivatives_and_partials_verify() -> None:
+    out1 = solve_text("diff abs(x)")
+    assert "sign(x)" in out1
+    assert "re(x)" not in out1
+    assert "Verified : True" in out1
+
+    out2 = solve_text("diff abs(x^2 - 4)")
+    assert "re(" not in out2
+    assert "Verified : True" in out2
+
+    out3 = solve_text("partial abs(x*y) wrt x")
+    assert "re(" not in out3
+    assert "Verified : True" in out3
+
+
+def test_higher_order_leibniz_and_repeated_wrt_derivatives() -> None:
+    out2 = solve_text("d^2/dx^2 x^4")
+    assert "2nd-Order Differentiation" in out2
+    assert "d^2/dx^2[x^4] = 12x²" in out2
+    assert "Verified : True" in out2
+
+    out3 = solve_text("d^3/dx^3 sin(x)")
+    assert "3rd-Order Differentiation" in out3
+    assert "-cos(x)" in out3
+    assert "Verified : True" in out3
+
+    out_wrt = solve_text("diff x^4 wrt x, x")
+    assert "d^2/dx^2[x^4] = 12x²" in out_wrt
+    assert "Verified : True" in out_wrt
+
+
+def test_duplicate_diff_and_partial_prefix_handled_cleanly() -> None:
+    out_diff = solve_text("diff d/dx sin(x)")
+    assert "d/dx[sin(x)] = cos(x)" in out_diff
+    assert "Verified : True" in out_diff
+
+    out_partial = solve_text("partial del/del x (x^2*y)")
+    assert "∂/∂x[x² · y] = 2x · y" in out_partial
+    assert "Verified : True" in out_partial
+
+
+def test_mismatched_higher_order_derivative_raises() -> None:
+    with pytest.raises(ValueError, match="order mismatch"):
+        parse_math_input("d^2/dx^3 x^4")
+

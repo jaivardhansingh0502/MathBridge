@@ -6,7 +6,7 @@ from sympy import Add, Function, Mul, Poly, Pow, cos, cot, csc, diff, exp, integ
 
 from mathbridge.classifier.problem_classifier import ProblemClassification
 from mathbridge.parser.expression_parser import ParsedProblem
-from mathbridge.solver.basic_solver import SolveResult, match_exp_cancellation
+from mathbridge.solver.basic_solver import SolveResult, match_exp_cancellation, safe_real_diff
 from mathbridge.steps.formatter import format_math
 
 
@@ -201,6 +201,15 @@ def _derivative_steps(problem: ParsedProblem, result: SolveResult) -> StepExplan
     expr = problem.lhs
     var = result.extra["variable"]
     answer = result.answer
+    order = result.extra.get("order", 1)
+    if order > 1:
+        steps = [f"Compute {order}-order derivative d^{order}/d{var}^{order}[{format_math(expr)}]"]
+        current = expr
+        for step_idx in range(1, order + 1):
+            current = simplify(safe_real_diff(current, var))
+            steps.append(f"Step {step_idx} (d/d{var}): {format_math(current)}")
+        return StepExplanation(method=f"Sequential {order}-Order Differentiation", steps=steps)
+
     steps = [f"Differentiate {format_math(expr)} with respect to {var}: d/d{var}[{format_math(expr)}]"]
 
     if not expr.has(var):
@@ -285,7 +294,7 @@ def _partial_derivative_steps(problem: ParsedProblem, result: SolveResult) -> St
         for idx, var in enumerate(wrt_vars, start=1):
             others = [str(v) for v in problem.variables if v != var]
             const_note = f" (treat {', '.join(others)} as constant)" if others else ""
-            current = simplify(diff(current, var))
+            current = simplify(safe_real_diff(current, var))
             steps.append(f"Step {idx}: ∂/∂{var}{const_note} → {format_math(current)}")
         return StepExplanation(method="Sequential Partial Differentiation", steps=steps)
 

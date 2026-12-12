@@ -177,7 +177,9 @@ def solve_text(user_input: str) -> str:
                 lines.append(f"  {idx}. ∂f/∂{var} = {format_math(val)}")
     elif result.category == "derivative":
         var = result.extra["variable"]
-        lines.append(f"Answer   : d/d{var}[{format_math(problem.lhs)}] = {format_math(result.answer)}")
+        order = result.extra.get("order", 1)
+        prefix = f"d^{order}/d{var}^{order}" if order > 1 else f"d/d{var}"
+        lines.append(f"Answer   : {prefix}[{format_math(problem.lhs)}] = {format_math(result.answer)}")
     elif result.category == "system":
         if result.extra.get("status") == "identity":
             lines.append("Answer   : All values (algebraic identity — infinitely many solutions)")
