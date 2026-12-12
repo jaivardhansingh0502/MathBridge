@@ -91,3 +91,9 @@ def test_limit_and_taylor_validation_errors() -> None:
         parse_math_input("limit sin(x)/x")
     with pytest.raises(ValueError, match="at least 1"):
         parse_math_input("taylor sin(x) order 0")
+
+
+def test_taylor_pole_at_center_raises_clear_error() -> None:
+    with pytest.raises(ValueError, match="singularity or pole"):
+        solve_text("taylor 1/x around x = 0")
+

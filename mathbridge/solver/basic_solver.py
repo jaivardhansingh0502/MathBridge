@@ -231,11 +231,17 @@ def _solve_multi_integral(
             for root in (current, lower, upper)
             for p in root.atoms(Pow)
         )
-        raw_stage = integrate(
-            current,
-            (var, lower, upper),
-            **({"conds": "none"} if has_radicals else {}),
-        )
+        try:
+            raw_stage = integrate(
+                current,
+                (var, lower, upper),
+                **({"conds": "none"} if has_radicals else {}),
+            )
+        except Exception:
+            has_closed = False
+            stages.append({"var": var, "limits": (lower, upper), "result": Integral(current, (var, lower, upper))})
+            current = Integral(problem.lhs, *ordered)
+            break
         if raw_stage.has(Integral) or len(str(raw_stage)) > 1500:
             has_closed = False
             stages.append({"var": var, "limits": (lower, upper), "result": Integral(current, (var, lower, upper))})
@@ -351,7 +357,20 @@ def _solve_taylor(problem: ParsedProblem, classification: ProblemClassification)
     var = problem.target_var or Symbol("x")
     x0 = problem.limit_point
     order_n = problem.series_order
-    poly_part = simplify(series(problem.lhs, var, x0=x0, n=order_n).removeO())
+    try:
+        series_expr = series(problem.lhs, var, x0=x0, n=order_n)
+        poly_part = simplify(series_expr.removeO())
+        at_center = poly_part.subs(var, x0)
+    except Exception as exc:
+        raise ValueError(
+            f"Cannot compute Taylor expansion of {problem.lhs} around {var} = {x0}."
+        ) from exc
+
+    if at_center.has(oo, -oo) or str(at_center) in {"nan", "zoo"}:
+        raise ValueError(
+            f"Cannot compute Taylor expansion around {var} = {x0} (singularity or pole at center)."
+        )
+
     return SolveResult(
         category="taylor",
         label=classification.label,

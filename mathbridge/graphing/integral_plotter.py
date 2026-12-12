@@ -320,21 +320,22 @@ def _plot_3d_integral(problem, result, output_path: Path | None) -> dict[str, An
         v2_pts: list[float] = []
         v3_pts: list[float] = []
 
-        for val3 in v3_arr:
-            l2 = float(np.real(lo2_fn(float(val3)))) if lo2_fn is not None else c_lo2
-            h2 = float(np.real(hi2_fn(float(val3)))) if hi2_fn is not None else c_hi2
-            if l2 is None or h2 is None or not (np.isfinite(l2) and np.isfinite(h2)):
-                continue
-            for s2 in s_vals:
-                val2 = l2 + s2 * (h2 - l2)
-                l1 = float(np.real(lo1_fn(float(val2), float(val3)))) if lo1_fn is not None else c_lo1
-                h1 = float(np.real(hi1_fn(float(val2), float(val3)))) if hi1_fn is not None else c_hi1
-                if l1 is None or h1 is None or not (np.isfinite(l1) and np.isfinite(h1)):
+        with np.errstate(all="ignore"):
+            for val3 in v3_arr:
+                l2 = float(np.real(lo2_fn(float(val3)))) if lo2_fn is not None else c_lo2
+                h2 = float(np.real(hi2_fn(float(val3)))) if hi2_fn is not None else c_hi2
+                if l2 is None or h2 is None or not (np.isfinite(l2) and np.isfinite(h2)):
                     continue
-                row1 = l1 + s_vals * (h1 - l1)
-                v1_pts.extend(row1.tolist())
-                v2_pts.extend([val2] * n_pts)
-                v3_pts.extend([float(val3)] * n_pts)
+                for s2 in s_vals:
+                    val2 = l2 + s2 * (h2 - l2)
+                    l1 = float(np.real(lo1_fn(float(val2), float(val3)))) if lo1_fn is not None else c_lo1
+                    h1 = float(np.real(hi1_fn(float(val2), float(val3)))) if hi1_fn is not None else c_hi1
+                    if l1 is None or h1 is None or not (np.isfinite(l1) and np.isfinite(h1)):
+                        continue
+                    row1 = l1 + s_vals * (h1 - l1)
+                    v1_pts.extend(row1.tolist())
+                    v2_pts.extend([val2] * n_pts)
+                    v3_pts.extend([float(val3)] * n_pts)
 
         if not v1_pts:
             return None

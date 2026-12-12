@@ -99,3 +99,12 @@ def test_attached_double_diffs_and_duplicate_wrt_rejected() -> None:
         problem = parse_math_input("double integrate x*y wrt x, x")
         solve_basic_problem(problem, classify_problem(problem))
 
+
+def test_float_rational_double_integral_falls_back_to_quadrature() -> None:
+    problem = parse_math_input("double integrate 1/(x^2 + y^2 + 0.2) from x = -1 to 1, y = -1 to 1")
+    classification = classify_problem(problem)
+    result = solve_basic_problem(problem, classification)
+    assert abs(float(result.answer) - 6.2225762) < 1e-4
+    assert verify_solution(problem, result) is True
+
+

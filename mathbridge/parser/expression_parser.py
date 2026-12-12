@@ -723,7 +723,7 @@ def _parse_ode_command(text: str) -> ParsedProblem | None:
             s,
         )
         s = re.sub(
-            rf"\b{re.escape(dep_name)}('''|''|')",
+            rf"\b{re.escape(dep_name)}('''|''|')(?:\s*\(\s*{re.escape(indep_name)}\s*\))?",
             lambda m: f"Derivative({dep_name}({indep_name}), {indep_name}"
             + (f", {len(m.group(1))})" if len(m.group(1)) > 1 else ")"),
             s,

@@ -734,8 +734,9 @@ def _taylor_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanatio
     x0 = result.extra["center"]
     order_n = result.extra["order"]
     name = "Maclaurin" if x0 == 0 else "Taylor"
+    term_base = str(var) if x0 == 0 else f"({var} - {format_math(x0)})"
     steps = [
-        f"Expand {format_math(problem.lhs)} around {var} = {format_math(x0)} up to O(({var} - {format_math(x0)})^{order_n}) using Σ f^(k)({format_math(x0)})/k! · ({var} - {format_math(x0)})^k"
+        f"Expand {format_math(problem.lhs)} around {var} = {format_math(x0)} up to O({term_base}^{order_n}) using Σ f^(k)({format_math(x0)})/k! · {term_base}^k"
     ]
     deriv = problem.lhs
     non_zero_count = 0
@@ -760,8 +761,17 @@ def _ode_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanation:
         f"Recognized ODE type: {hint_label}",
     ]
     if result.extra["ics"]:
-        ic_str = ", ".join(f"{format_math(k)} = {format_math(v)}" for k, v in result.extra["ics"].items())
-        steps.append(f"Apply initial condition(s): {ic_str}")
+        func_name = str(result.extra["func"].func)
+        formatted_ics = []
+        for k, v in result.extra["ics"].items():
+            if hasattr(k, "expr") and hasattr(k, "point"):
+                d_ord = getattr(k.expr, "derivative_count", 0)
+                pt = format_math(k.point[0])
+                primes = "'" * d_ord
+                formatted_ics.append(f"{func_name}{primes}({pt}) = {format_math(v)}")
+            else:
+                formatted_ics.append(f"{format_math(k)} = {format_math(v)}")
+        steps.append(f"Apply initial condition(s): {', '.join(formatted_ics)}")
     sol = result.answer
     steps.append(f"Solution: {format_math(sol.lhs)} = {format_math(sol.rhs)}")
     return StepExplanation(method=f"ODE Solver ({hint_label})", steps=steps)

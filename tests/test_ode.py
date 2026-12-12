@@ -65,3 +65,15 @@ def test_ode_validation_errors() -> None:
         parse_math_input("y' = 2y = 0")
     with pytest.raises(ValueError, match="Invalid initial condition"):
         parse_math_input("y' + y = 0, z(0) = 1")
+
+
+def test_explicit_yx_derivative_and_clean_ic_step_formatting() -> None:
+    out1 = solve_text("y'(x) + 2*y(x) = 0")
+    assert "C1exp(-2x)" in out1
+    assert "Verified : True" in out1
+
+    out2 = solve_text("y'' + 4*y' + 4*y = 0, y(0) = 1, y'(0) = 0")
+    assert "y'(0) = 0" in out2
+    assert "Subs(" not in out2
+    assert "Verified : True" in out2
+
