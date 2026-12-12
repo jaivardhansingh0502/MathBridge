@@ -232,7 +232,7 @@ def _extract_multi_integral(
             raise ValueError(f"Expected {default_order} bound pairs for {default_order}-fold integral.")
         multi_bounds = tuple(_parse_single_bound(pair) for pair in raw_pairs)
 
-    diffs_match = re.match(r"^(.+?)\s+((?:d[a-zA-Z]\s+)+d[a-zA-Z])$", expr_body)
+    diffs_match = re.match(r"^(.+?)(?:\s+|(?<=\)))((?:d[a-zA-Z]\s+)+d[a-zA-Z])$", expr_body)
     if diffs_match:
         expr_body = diffs_match.group(1).strip()
         diff_vars = tuple(Symbol(tok[1:]) for tok in diffs_match.group(2).split())
@@ -269,7 +269,7 @@ def _extract_integral(body: str) -> tuple[str, tuple[Symbol, ...], Optional[tupl
     elif re.search(r"\s+from\s+", expr_body, flags=re.IGNORECASE):
         raise ValueError("Definite integral requires both bounds: 'from <lower> to <upper>'.")
 
-    dx_match = re.match(r"^(.+?)\s+d([a-zA-Z])$", expr_body)
+    dx_match = re.match(r"^(.+?)(?:\s+|(?<=\)))d([a-zA-Z])$", expr_body)
     if dx_match:
         expr_body = dx_match.group(1).strip()
         if not wrt_vars:
@@ -311,7 +311,7 @@ def _extract_command(
     )
     if int_prefix:
         raw_int_body = int_prefix.group(1).strip()
-        has_multi_diffs = bool(re.search(r"\s+(?:d[a-zA-Z]\s+)+d[a-zA-Z]$", raw_int_body))
+        has_multi_diffs = bool(re.search(r"(?:\s+|(?<=\)))(?:d[a-zA-Z]\s+)+d[a-zA-Z]$", raw_int_body))
         has_multi_wrt = bool(
             re.search(
                 r"\s+(?:wrt|with\s+respect\s+to)\s+[a-zA-Z](?:\s*,\s*[a-zA-Z])+$",

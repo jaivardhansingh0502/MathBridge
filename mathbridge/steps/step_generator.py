@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from sympy import Add, Function, Mul, Poly, Pow, cos, cot, csc, diff, exp, integrate, log, sec, simplify, sin, tan
+from sympy import AccumBounds, Add, Function, Integral, Mul, Poly, Pow, cos, cot, csc, diff, exp, integrate, log, oo, sec, simplify, sin, tan
 
 from mathbridge.classifier.problem_classifier import ProblemClassification
 from mathbridge.parser.expression_parser import ParsedProblem
@@ -498,6 +498,10 @@ def _integral_steps(problem: ParsedProblem, result: SolveResult) -> StepExplanat
 
     lower, upper = limits
     steps = [f"Set up definite integral from {format_math(lower)} to {format_math(upper)}: ∫[{format_math(lower)}..{format_math(upper)}] ({format_math(problem.lhs)}) d{var}"]
+    if str(result.answer) in {"nan", "zoo"} or result.answer in (oo, -oo) or result.answer.has(AccumBounds):
+        steps.append("Integral is divergent or undefined across a singularity or unbounded region.")
+        return StepExplanation(method="Divergent / Undefined Definite Integral", steps=steps)
+
     if antideriv is not None:
         indef = _indefinite_steps(problem.lhs, var, antideriv, True)
         steps.append(f"Find antiderivative F({var}) using {indef.method}: F({var}) = {format_math(antideriv)}")
@@ -556,8 +560,8 @@ def _multi_integral_steps(problem: ParsedProblem, result: SolveResult) -> StepEx
         var = stage["var"]
         lo, hi = stage["limits"]
         label = "Inner" if idx == 1 else ("Outer" if idx == order else f"Stage {idx}")
-        if idx == order and result.extra["is_numerical"]:
-            steps.append(f"Step {idx} ({label} integral): evaluated numerically across outer bounds.")
+        if (idx == order and result.extra["is_numerical"]) or stage["result"].has(Integral):
+            steps.append(f"Step {idx} ({label} integral): evaluated numerically across remaining bounds.")
             return StepExplanation(method=f"Numerical Definite {kind} Integration", steps=steps)
         steps.append(
             f"Step {idx} ({label} integral wrt {var} from {format_math(lo)} to {format_math(hi)}): "

@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)
 ![SymPy](https://img.shields.io/badge/Engine-SymPy-3B5526)
-![Tests](https://img.shields.io/badge/Tests-2%2C793%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-2%2C798%20passing-brightgreen)
 ![Milestone](https://img.shields.io/badge/Status-Milestone%201%20Complete%20(v0.1)-brightgreen)
 
 </div>
@@ -155,11 +155,11 @@ MathBridge/
 │   ├── recognition/             # OCR LaTeX-to-MathBridge command translator
 │   ├── steps/                   # Step-by-step tutor + Unicode math formatter
 │   └── verification/            # Independent substitution, quadrature, ODE & limit checks
-├── tests/                       # 2,793 automated pytest cases
+├── tests/                       # 2,798 automated pytest cases
 └── requirements.txt             # Python dependencies (sympy, pytest, matplotlib, opencv-python, pillow)
 ```
 
-### Automated Test Suite (`2,793 passing`)
+### Automated Test Suite (`2,798 passing`)
 
 | Test File | Scope | Cases |
 | :--- | :--- | :--- |
@@ -167,10 +167,10 @@ MathBridge/
 | `tests/test_500_differentiation.py` | 10 progressive difficulty levels (constants to nested chains) | 501 |
 | `tests/test_200_partial_differentiation.py` | Single partials, 2D/3D gradients, trig/exp/log & mixed partials | 201 |
 | `tests/test_600_integration.py` | 12 textbook calculus families (indefinite & definite) | 601 |
-| `tests/test_integration.py` | Core, special-function, definite & 100 user benchmark integration cases | 111 |
+| `tests/test_integration.py` | Core, special-function, definite & 100 user benchmark integration cases | 114 |
 | `tests/test_500_double_integration.py` | 10 tiers of indefinite, rectangular & variable-bound 2D double integrals | 501 |
-| `tests/test_double_integration.py` | Core indefinite, rectangular, circular & validation double integral tests | 9 |
-| `tests/test_multi_integration.py` | 200+ triple, quadruple, 5-fold, tetrahedral & paraboloid volume tests | 210 |
+| `tests/test_double_integration.py` | Core indefinite, rectangular, circular & validation double integral tests | 10 |
+| `tests/test_multi_integration.py` | 200+ triple, quadruple, 5-fold, tetrahedral & spherical octant volume tests | 211 |
 | `tests/test_matrix.py` | 200+ random float & symbolic matrix tests (`det`, `inv`, `rref`, `eigen`, `Ax = b`) | 211 |
 | `tests/test_graphing.py` | 2D single/multi-curve plots, domain gaps, asymptotes, validation & PNG verification | 112 |
 | `tests/test_3d_graphing.py` | 3D surface mesh & contour plots (`plot3d`, `graph3d`, `plot z = ...`) & validation | 16 |
@@ -220,7 +220,7 @@ python -m pytest
   - Modular architecture (`parser → classifier → solver → steps → verification`)
   - Algebra, systems of equations, degree-aware polynomials & Unicode formatting
   - Differentiation, partial differentiation, indefinite & definite integration
-  - **2,793 passing automated tests** (including double/triple/N-fold + auto-plot, 200+ matrices, 2D & 3D graphing, limits, series, ODEs, OpenCV preprocessing & LaTeX translation)
+  - **2,798 passing automated tests** (including double/triple/N-fold + auto-plot, 200+ matrices, 2D & 3D graphing, limits, series, ODEs, OpenCV preprocessing & LaTeX translation)
 - [ ] **Milestone 2 (In Progress):** Handwriting Recognition (OpenCV preprocessing + LaTeX translator complete; OCR model integration next)
 - [ ] **Milestone 3:** End-to-End Pipeline (Image → Recognition → Solver → Verification)
 - [ ] **Milestone 4:** FastAPI Backend & Structured JSON API

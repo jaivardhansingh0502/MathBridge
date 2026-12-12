@@ -153,11 +153,16 @@ def solve_text(user_input: str) -> str:
                 )
         else:
             lower, upper = limits
-            approx = format_approx(result.answer)
-            approx_str = f"  ({approx})" if approx else ""
-            lines.append(
-                f"Answer   : ∫[{format_math(lower)}..{format_math(upper)}] ({format_math(problem.lhs)}) d{var} = {format_math(result.answer)}{approx_str}"
-            )
+            if str(result.answer) in {"nan", "zoo"}:
+                lines.append(
+                    f"Answer   : ∫[{format_math(lower)}..{format_math(upper)}] ({format_math(problem.lhs)}) d{var} = Divergent / Undefined ({result.answer})"
+                )
+            else:
+                approx = format_approx(result.answer)
+                approx_str = f"  ({approx})" if approx else ""
+                lines.append(
+                    f"Answer   : ∫[{format_math(lower)}..{format_math(upper)}] ({format_math(problem.lhs)}) d{var} = {format_math(result.answer)}{approx_str}"
+                )
     elif result.category == "partial_derivative":
         mode = result.extra["mode"]
         if mode == "single":

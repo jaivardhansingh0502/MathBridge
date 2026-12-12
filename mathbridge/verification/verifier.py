@@ -1,9 +1,10 @@
 """Verify solved answers independently using SymPy substitution and finite differences."""
 
 from sympy import Float, Integral, MatrixBase, N, checkodesol, diff, exp, exp_polar, eye, lambdify, oo, simplify
+from sympy.calculus.util import AccumBounds
 
 from mathbridge.parser.expression_parser import ParsedProblem
-from mathbridge.solver.basic_solver import SolveResult, safe_real_diff
+from mathbridge.solver.basic_solver import SolveResult, numeric_multi_quadrature, safe_real_diff
 
 
 def _verify_derivative_numerically(expr, derivative, var, fixed_subs=None) -> bool:
@@ -102,8 +103,6 @@ def _verify_stages_1d(problem: ParsedProblem, result: SolveResult) -> bool:
 
 def _verify_multi_definite_numerically(problem: ParsedProblem, result: SolveResult) -> bool:
     """Check N-D definite integral value independently via mpmath quadrature."""
-    import mpmath
-
     axes = result.extra["axes"]
     limits_list = result.extra["limits_list"]
     allowed = set(axes)
@@ -120,36 +119,9 @@ def _verify_multi_definite_numerically(problem: ParsedProblem, result: SolveResu
             return bool(result.extra["has_closed_form"])
 
     try:
-        f_num = lambdify(axes, problem.lhs, "mpmath")
-        bound_fns = []
-        for idx, (lo, hi) in enumerate(limits_list):
-            outer_vars = axes[idx + 1 :]
-            lo_fn = lambdify(outer_vars, lo, "mpmath") if (outer_vars and lo.free_symbols) else None
-            hi_fn = lambdify(outer_vars, hi, "mpmath") if (outer_vars and hi.free_symbols) else None
-            bound_fns.append((lo, hi, outer_vars, lo_fn, hi_fn))
-
-        quad_kwargs = {"maxdegree": 3} if len(axes) == 3 else {}
-
-        def _quad_level(level: int, env: dict):
-            var = axes[level]
-            lo, hi, outer_vars, lo_fn, hi_fn = bound_fns[level]
-            lo_val = lo_fn(*[env[v] for v in outer_vars]) if lo_fn is not None else complex(N(lo))
-            hi_val = hi_fn(*[env[v] for v in outer_vars]) if hi_fn is not None else complex(N(hi))
-            if level == 0:
-                return mpmath.quad(
-                    lambda val: f_num(*[val if a == var else env[a] for a in axes]),
-                    [lo_val, hi_val],
-                    **quad_kwargs,
-                )
-            return mpmath.quad(
-                lambda val: _quad_level(level - 1, {**env, var: val}),
-                [lo_val, hi_val],
-                **quad_kwargs,
-            )
-
+        ordered = list(zip(axes, [lo for lo, _ in limits_list], [hi for _, hi in limits_list]))
         dps = 8 if len(axes) <= 2 else 6
-        with mpmath.workdps(dps):
-            quad_val = complex(_quad_level(len(axes) - 1, {}))
+        quad_val = complex(numeric_multi_quadrature(problem.lhs, ordered, dps=dps))
         ans_val = complex(N(result.answer, 10))
         tol = max(1e-3 if len(axes) >= 3 else 1e-4, 1e-3 * abs(quad_val))
         return abs(quad_val - ans_val) <= tol
@@ -416,11 +388,17 @@ def verify_solution(problem: ParsedProblem, result: SolveResult) -> bool:
         if limits is None:
             if not result.extra["has_closed_form"]:
                 return False
-            return _expressions_match(diff(result.answer, var), problem.lhs, var)
+            return _expressions_match(safe_real_diff(result.answer, var), problem.lhs, var)
 
         lower, upper = limits
+        if (
+            str(result.answer) in {"nan", "zoo"}
+            or result.answer in (oo, -oo)
+            or getattr(result.answer, "has", lambda *_: False)(AccumBounds)
+        ):
+            return False
         antideriv = result.extra.get("antiderivative")
-        if antideriv is not None and not _expressions_match(diff(antideriv, var), problem.lhs, var):
+        if antideriv is not None and not _expressions_match(safe_real_diff(antideriv, var), problem.lhs, var):
             return False
         if not problem.variables or len(problem.variables) <= 1:
             try:

@@ -256,3 +256,23 @@ def test_97_valid_user_integrals_and_verify(raw_input: str) -> None:
 def test_3_invalid_user_integrals_rejected_safely(raw_input: str) -> None:
     with pytest.raises(ValueError):
         parse_math_input(raw_input)
+
+
+def test_attached_dx_notation_parsed_without_splitting_d() -> None:
+    _, _, res, _, ok = _solve_integral("integrate sin(x)dx")
+    x = Symbol("x")
+    assert simplify(res.answer + cos(x)) == 0
+    assert ok is True
+
+
+def test_divergent_definite_integral_reports_unverified() -> None:
+    out = solve_text("integrate 1/x from -1 to 1")
+    assert "Divergent / Undefined" in out
+    assert "Verified : False" in out
+
+
+def test_indefinite_abs_integral_solves_over_reals() -> None:
+    _, _, res, _, ok = _solve_integral("integrate abs(x)")
+    assert res.extra["has_closed_form"] is True
+    assert ok is True
+

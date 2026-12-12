@@ -87,3 +87,15 @@ def test_double_integral_validation_errors() -> None:
     with pytest.raises(ValueError, match="circularly"):
         problem = parse_math_input("double integrate 1 from x = 0 to y, y = 0 to x")
         solve_basic_problem(problem, classify_problem(problem))
+
+
+def test_attached_double_diffs_and_duplicate_wrt_rejected() -> None:
+    x, y = Symbol("x"), Symbol("y")
+    _, _, res, _, ok = _solve_double("double integrate (x*y)dx dy")
+    assert simplify(res.answer - (x**2 * y**2) / 4) == 0
+    assert ok is True
+
+    with pytest.raises(ValueError, match="must be distinct"):
+        problem = parse_math_input("double integrate x*y wrt x, x")
+        solve_basic_problem(problem, classify_problem(problem))
+

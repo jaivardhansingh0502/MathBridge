@@ -107,6 +107,19 @@ def test_circular_3d_bounds_rejected() -> None:
         solve_basic_problem(problem, classify_problem(problem))
 
 
+def test_spherical_octant_volume_solves_numerically_without_hanging() -> None:
+    import math
+
+    problem = parse_math_input(
+        "triple integrate 1 from x = 0 to 1, y = 0 to sqrt(1 - x^2), z = 0 to sqrt(1 - x^2 - y^2)"
+    )
+    classification = classify_problem(problem)
+    result = solve_basic_problem(problem, classification)
+    assert abs(float(result.answer) - math.pi / 6.0) < 1e-4
+    assert verify_solution(problem, result) is True
+
+
+
 def _m1_indefinite_3d_and_4d() -> list[tuple[str, str]]:
     """40 indefinite 3D and 4D multiple integrals."""
     cases: list[tuple[str, str]] = []

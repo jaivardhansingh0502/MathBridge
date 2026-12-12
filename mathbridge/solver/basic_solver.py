@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Any
 
-from sympy import Abs, Add, Derivative, Eq, FiniteSet, Integral, Mul, N, S, Symbol, checkodesol, classify_ode, diff, dsolve, exp, expand, factor, integrate, limit, oo, series, simplify, solve, solveset
+from sympy import Abs, Add, Derivative, Eq, FiniteSet, Integral, Mul, N, Pow, S, Symbol, checkodesol, classify_ode, diff, dsolve, exp, expand, factor, integrate, lambdify, limit, oo, series, simplify, solve, solveset
 from sympy.calculus.util import AccumBounds
 
 from mathbridge.classifier.problem_classifier import ProblemClassification
@@ -29,6 +29,58 @@ def safe_real_diff(expr, *vars_seq):
     back = {rv: orig for orig, rv in to_real.items()}
     real_vars = [to_real.get(v, v) for v in vars_seq]
     return diff(expr.subs(to_real), *real_vars).subs(back)
+
+
+def safe_real_integrate(expr, *args, **kwargs):
+    """Integrate with real assumptions when Abs() appears so real piecewise antiderivatives resolve."""
+    if not expr.has(Abs):
+        return integrate(expr, *args, **kwargs)
+    arg_vars = {a[0] if isinstance(a, tuple) else a for a in args}
+    unique_vars = {v for v in arg_vars if isinstance(v, Symbol)} | set(expr.free_symbols)
+    to_real = {v: Symbol(v.name, real=True) for v in unique_vars}
+    back = {rv: orig for orig, rv in to_real.items()}
+    real_args = [
+        (to_real.get(a[0], a[0]), a[1], a[2]) if isinstance(a, tuple) else to_real.get(a, a)
+        for a in args
+    ]
+    return integrate(expr.subs(to_real), *real_args, **kwargs).subs(back)
+
+
+def numeric_multi_quadrature(expr, ordered_bounds: list[tuple[Symbol, Any, Any]], dps: int = 7):
+    """Evaluate an iterated N-D definite integral numerically via nested mpmath.quad."""
+    import mpmath
+
+    axes = [var for var, _, _ in ordered_bounds]
+    f_num = lambdify(axes, expr, "mpmath")
+    bound_fns = []
+    for idx, (_var, lo, hi) in enumerate(ordered_bounds):
+        outer_vars = axes[idx + 1 :]
+        lo_fn = lambdify(outer_vars, lo, "mpmath") if (outer_vars and lo.free_symbols) else None
+        hi_fn = lambdify(outer_vars, hi, "mpmath") if (outer_vars and hi.free_symbols) else None
+        bound_fns.append((lo, hi, outer_vars, lo_fn, hi_fn))
+
+    quad_kwargs = {"maxdegree": 3} if len(axes) >= 3 else {}
+
+    def _quad_level(level: int, env: dict):
+        var = axes[level]
+        lo, hi, outer_vars, lo_fn, hi_fn = bound_fns[level]
+        lo_val = lo_fn(*[env[v] for v in outer_vars]) if lo_fn is not None else complex(N(lo))
+        hi_val = hi_fn(*[env[v] for v in outer_vars]) if hi_fn is not None else complex(N(hi))
+        if level == 0:
+            return mpmath.quad(
+                lambda val: f_num(*[val if a == var else env[a] for a in axes]),
+                [lo_val, hi_val],
+                **quad_kwargs,
+            )
+        return mpmath.quad(
+            lambda val: _quad_level(level - 1, {**env, var: val}),
+            [lo_val, hi_val],
+            **quad_kwargs,
+        )
+
+    with mpmath.workdps(dps):
+        val = complex(_quad_level(len(axes) - 1, {}))
+    return val.real if abs(val.imag) <= 1e-8 else val
 
 
 def match_exp_cancellation(expr, var):
@@ -60,6 +112,8 @@ _DEFAULT_AXES = ("x", "y", "z", "w", "u", "v", "t")
 
 def _resolve_multi_vars(problem: ParsedProblem, count: int) -> list[Symbol]:
     """Pick an ordered list of `count` distinct integration variables."""
+    if len(set(problem.wrt_vars)) != len(problem.wrt_vars):
+        raise ValueError("Multiple integral variables must be distinct.")
     chosen: list[Symbol] = []
     for sym in list(problem.wrt_vars) + list(problem.variables):
         if sym not in chosen:
@@ -172,14 +226,35 @@ def _solve_multi_integral(
     stages = []
     has_closed = True
     for var, lower, upper in ordered:
-        current = simplify(integrate(current, (var, lower, upper)))
-        if current.has(Integral):
+        has_radicals = any(
+            getattr(p, "exp", 1) != 1 and not getattr(p, "exp", 1).is_Integer
+            for root in (current, lower, upper)
+            for p in root.atoms(Pow)
+        )
+        raw_stage = integrate(
+            current,
+            (var, lower, upper),
+            **({"conds": "none"} if has_radicals else {}),
+        )
+        if raw_stage.has(Integral) or len(str(raw_stage)) > 1500:
             has_closed = False
+            stages.append({"var": var, "limits": (lower, upper), "result": Integral(current, (var, lower, upper))})
+            current = Integral(problem.lhs, *ordered)
+            break
+        current = simplify(raw_stage)
         stages.append({"var": var, "limits": (lower, upper), "result": current})
 
     is_numerical = False
     if current.has(Integral):
-        current = N(Integral(problem.lhs, *ordered), 8)
+        sym_num = N(Integral(problem.lhs, *ordered), 8)
+        if sym_num.has(Integral):
+            try:
+                num_val = numeric_multi_quadrature(problem.lhs, ordered, dps=7)
+                current = N(num_val, 8)
+            except Exception:
+                current = sym_num
+        else:
+            current = sym_num
         is_numerical = True
 
     extra = {
@@ -385,7 +460,7 @@ def solve_basic_problem(
         target = problem.target_var or (
             problem.variables[0] if problem.variables else Symbol("x")
         )
-        raw_antideriv = integrate(problem.lhs, target)
+        raw_antideriv = safe_real_integrate(problem.lhs, target)
         has_closed_antideriv = not raw_antideriv.has(Integral)
         if not has_closed_antideriv:
             matched = match_exp_cancellation(problem.lhs, target)
@@ -409,7 +484,7 @@ def solve_basic_problem(
             )
 
         lower, upper = problem.limits
-        definite_val = simplify(integrate(problem.lhs, (target, lower, upper)))
+        definite_val = simplify(safe_real_integrate(problem.lhs, (target, lower, upper)))
         if definite_val.has(Integral):
             num_val = N(Integral(problem.lhs, (target, lower, upper)), 8)
             return SolveResult(
