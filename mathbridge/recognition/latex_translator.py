@@ -386,9 +386,23 @@ def _translate_derivatives(text: str) -> str | None:
                 return f"diff {body_tx} wrt {m.group(2)}"
             return f"d^{n_ord}/d{m.group(2)}^{n_ord} {body_tx}"
 
-    pm = re.match(r"^\\frac\s*\{\\partial\}\s*\{\\partial\s*([a-zA-Z])\}\s*(.+)$", text)
-    if pm and "=" not in pm.group(2):
-        return f"partial {_translate_inline_expr(pm.group(2))} wrt {pm.group(1)}"
+    p_frac = re.match(r"^\\frac\b", text)
+    if p_frac:
+        num_grp = _read_braced(text, p_frac.end())
+        if num_grp is not None:
+            num_raw, pos2 = num_grp
+            den_grp = _read_braced(text, pos2)
+            if den_grp is not None:
+                den_raw, pos3 = den_grp
+                rest_body = text[pos3:].strip()
+                num_m = re.fullmatch(r"\\partial(?:\^\s*\{?\s*(\d+)\s*\}?)?", num_raw.strip())
+                if num_m and rest_body and "=" not in rest_body and r"\partial" in den_raw:
+                    den_tokens = re.findall(r"\\partial\s*([a-zA-Z])(?:\^\s*\{?\s*(\d+)\s*\}?)?", den_raw)
+                    if den_tokens:
+                        vars_seq: list[str] = []
+                        for var_name, pow_str in reversed(den_tokens):
+                            vars_seq.extend([var_name] * int(pow_str or 1))
+                        return f"partial {_translate_inline_expr(rest_body)} wrt {', '.join(vars_seq)}"
     return None
 
 

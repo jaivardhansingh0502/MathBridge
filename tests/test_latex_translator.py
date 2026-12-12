@@ -27,6 +27,8 @@ from mathbridge.verification.verifier import verify_solution
         (r"\int_{0}^{1} \int_{0}^{1-x} \int_{0}^{1-x-y} x y z \, dz \, dy \, dx", "1/720"),
         (r"\frac{d}{dx} \left( x^{3} \sin(x) \right)", "x**2*(x*cos(x) + 3*sin(x))"),
         (r"\frac{\partial}{\partial x} (x^{2} y + y^{3})", "2*x*y"),
+        (r"\frac{\partial^{2}}{\partial x \partial y} (x^{2} y)", "2*x"),
+        (r"\frac{\partial^{2}}{\partial x^{2}} (x^{3} y)", "6*x*y"),
         (r"\lim_{x \to 0} \frac{\sin(x)}{x}", "1"),
         (r"\lim_{x \to 0^{+}} \frac{1}{x}", "oo"),
         (r"$\det \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}$", "-2"),
