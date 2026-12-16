@@ -1,0 +1,355 @@
+"""Safe command layer for solve / integrate / differentiate / limit.
+
+A command such as ``integrate x^2 dx from 0 to 1`` is split into its parts with a small
+allowlisted grammar (command words and clause keywords at bracket depth 0 only). Every
+mathematical part is then parsed by the safe parser (``parse_safe_expression`` /
+``parse_safe_equation``); nothing is evaluated or solved here. When the variable or the
+structure is unclear, the input is rejected with a hint instead of guessed.
+
+Standalone: the application does not use this module yet (Task 02B-2, step 1).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from sympy import Expr, Symbol, oo
+
+from mathbridge.parser.builder import parse_safe_equation, parse_safe_expression
+from mathbridge.parser.limits import DEFAULT_LIMITS, LimitExceededError, ParserLimits, check_input_length, check_limits_object
+from mathbridge.parser.tokenizer import AmbiguousNotationError, MathSyntaxError
+
+# Provisional limits (need team approval), on top of ParserLimits.
+MAX_EQUATIONS = 10
+MAX_VARIABLES = 10
+MAX_DERIVATIVE_ORDER = 10
+
+OPERATIONS = frozenset({"solve", "integrate", "diff", "limit"})
+
+# Command words (case-insensitive), longest alternatives first. A space or the end must follow.
+_COMMAND_RE = re.compile(
+    r"(solve|integrate|integral[ \t]+of|integral|int|differentiate|derivative[ \t]+of|derivative|diff|limit|lim)"
+    r"(?:[ \t]+|$)",
+    re.IGNORECASE,
+)
+_COMMAND_OPERATION = {
+    "solve": "solve",
+    "integrate": "integrate", "integral of": "integrate", "integral": "integrate", "int": "integrate",
+    "differentiate": "diff", "derivative of": "diff", "derivative": "diff", "diff": "diff",
+    "limit": "limit", "lim": "limit",
+}
+
+# Leibniz notation: d/dx, d^2/dx^2, d2/dx2. Orders are at most 3 digits; a space or '(' must follow.
+_ORDER = r"(?:[ \t]*\^[ \t]*([0-9]{1,3})|([0-9]{1,3}))?"
+_LEIBNIZ_RE = re.compile(r"d" + _ORDER + r"[ \t]*/[ \t]*d[ \t]*([A-Za-z])" + _ORDER + r"(?=[ \t(])")
+_LEIBNIZ_START_RE = re.compile(r"d[ \t]*(?:\^[ \t]*)?[0-9]*[ \t]*/[ \t]*d")
+
+# A keyword must stand alone: not glued to a preceding letter, digit, "_" or ".".
+_WORD_RE = re.compile(r"(?<![A-Za-z0-9_.])[A-Za-z][A-Za-z0-9_]*")
+_KEYWORDS = frozenset({"from", "to", "wrt", "with", "respect", "as", "at", "for"})
+_DIFFERENTIAL_RE = re.compile(r"(?:^|(?<=[ \t)]))d([A-Za-z])[ \t]*$")
+_ARROWS = ("->", "→")
+
+
+@dataclass(frozen=True, slots=True)
+class SafeCommand:
+    """A parsed command. SymPy expressions are immutable; tuples keep the result immutable."""
+
+    operation: str  # one of OPERATIONS
+    expression: Expr | None = None  # integrand / function (None for solve)
+    equations: tuple[tuple[Expr, Expr], ...] = ()  # solve only
+    variables: tuple[Symbol, ...] = ()  # selected variable(s); one for integrate/diff/limit
+    order: int = 1  # derivative order
+    bounds: tuple[Expr, Expr] | None = None  # definite integral (lower, upper)
+    point: Expr | None = None  # limit point
+    direction: str | None = None  # limit direction: "+-", "+" or "-"
+
+
+# ---------------------------------------------------------------------------
+# Splitting helpers (structure only; no maths is parsed here)
+# ---------------------------------------------------------------------------
+
+def _depths(text: str) -> list[int]:
+    """Bracket depth before each character; rejects unbalanced parentheses."""
+    depths, depth = [], 0
+    for char in text:
+        depths.append(depth)
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                raise MathSyntaxError("Unmatched ')'")
+    if depth != 0:
+        raise MathSyntaxError("Unclosed '('")
+    return depths
+
+
+def _markers(text: str) -> list[tuple[str, int, int]]:
+    """Clause keywords at depth 0 as (keyword, start, end); 'with respect to' becomes 'wrt'."""
+    depths = _depths(text)
+    found = [
+        (m.group(0).lower(), m.start(), m.end())
+        for m in _WORD_RE.finditer(text)
+        if depths[m.start()] == 0 and m.group(0).lower() in _KEYWORDS
+    ]
+    merged, index = [], 0
+    while index < len(found):
+        word, start, end = found[index]
+        if word == "with":
+            rest = found[index + 1:index + 3]
+            if (
+                [w for w, _, _ in rest] == ["respect", "to"]
+                and not text[end:rest[0][1]].strip(" \t")
+                and not text[rest[0][2]:rest[1][1]].strip(" \t")
+            ):
+                merged.append(("wrt", start, rest[1][2]))
+                index += 3
+                continue
+            raise MathSyntaxError("Write 'with respect to x' or 'wrt x'")
+        if word == "respect":
+            raise MathSyntaxError("Write 'with respect to x' or 'wrt x'")
+        merged.append((word, start, end))
+        index += 1
+    return merged
+
+
+def _split_clauses(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Split text at its depth-0 keywords: head, [(keyword, clause text), ...]."""
+    markers = _markers(text)
+    if not markers:
+        return text, []
+    head = text[:markers[0][1]]
+    clauses = []
+    for position, (word, _, end) in enumerate(markers):
+        stop = markers[position + 1][1] if position + 1 < len(markers) else len(text)
+        clauses.append((word, text[end:stop]))
+    return head, clauses
+
+
+def _split_commas(text: str) -> list[str]:
+    """Split at depth-0 commas (commas inside function calls are kept)."""
+    depths = _depths(text)
+    parts, start = [], 0
+    for index, char in enumerate(text):
+        if char == "," and depths[index] == 0:
+            parts.append(text[start:index])
+            start = index + 1
+    parts.append(text[start:])
+    return parts
+
+
+def _split_differential(text: str) -> tuple[str, str | None]:
+    """Remove a trailing differential such as 'dx' (after a space or ')')."""
+    match = _DIFFERENTIAL_RE.search(text)
+    if match is None:
+        return text, None
+    return text[:match.start()], match.group(1)
+
+
+def _require(text: str, what: str) -> str:
+    stripped = text.strip(" \t")
+    if not stripped:
+        raise MathSyntaxError(f"The {what} is missing")
+    return stripped
+
+
+# ---------------------------------------------------------------------------
+# Safe parsing of the parts
+# ---------------------------------------------------------------------------
+
+def _expression(text: str, what: str, limits: ParserLimits) -> Expr:
+    return parse_safe_expression(_require(text, what), limits)
+
+
+def _variable(text: str, limits: ParserLimits) -> Symbol:
+    value = parse_safe_expression(_require(text, "variable"), limits)
+    if not isinstance(value, Symbol):
+        raise MathSyntaxError("A variable must be a single name such as x, t or theta")
+    return value
+
+
+def _names(symbols) -> str:
+    names = [s.name for s in symbols]
+    shown = ", ".join(names[:5])
+    return shown + (", ..." if len(names) > 5 else "")
+
+
+def _sorted_symbols(exprs) -> list[Symbol]:
+    found = set()
+    for expr in exprs:
+        found |= expr.free_symbols
+    return sorted(found, key=lambda s: s.name)
+
+
+def _select_variable(expr: Expr, explicit: Symbol | None, hint: str) -> Symbol:
+    """Use the explicit variable, or the only free symbol; otherwise ask instead of guessing."""
+    if explicit is not None:
+        return explicit
+    symbols = _sorted_symbols([expr])
+    if len(symbols) == 1:
+        return symbols[0]
+    if not symbols:
+        raise AmbiguousNotationError(f"No variable found; say which one, e.g. {hint}")
+    raise AmbiguousNotationError(f"Several variables ({_names(symbols)}); say which one, e.g. {hint}")
+
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+
+def _solve(body: str, limits: ParserLimits) -> SafeCommand:
+    head, clauses = _split_clauses(body)
+    keywords = tuple(word for word, _ in clauses)
+    if keywords not in {(), ("for",)}:
+        raise MathSyntaxError("Use 'solve <equation>[, <equation> ...] [for x[, y ...]]'")
+
+    texts = _split_commas(head)
+    if len(texts) > MAX_EQUATIONS:
+        raise LimitExceededError("max_equations", f"At most {MAX_EQUATIONS} equations are allowed")
+    equations = tuple(parse_safe_equation(_require(t, "equation"), limits) for t in texts)
+    present = _sorted_symbols([side for pair in equations for side in pair])
+
+    if clauses:
+        names = _split_commas(clauses[0][1])
+        if len(names) > MAX_VARIABLES:
+            raise LimitExceededError("max_variables", f"At most {MAX_VARIABLES} variables are allowed")
+        variables = tuple(_variable(n, limits) for n in names)
+        if len(set(variables)) != len(variables):
+            raise MathSyntaxError("A variable is listed twice after 'for'")
+        missing = [v for v in variables if v not in present]
+        if missing:
+            raise MathSyntaxError(f"{_names(missing)} does not appear in the equations")
+    elif len(equations) == 1:
+        if len(present) != 1:
+            raise AmbiguousNotationError(
+                "No variable to solve for" if not present
+                else f"Several variables ({_names(present)}); say which one, e.g. 'solve ... for x'"
+            )
+        variables = tuple(present)
+    else:
+        if not present or len(present) != len(equations):
+            raise AmbiguousNotationError(
+                f"{len(equations)} equations but {len(present)} variables; say which to solve for, e.g. 'for x, y'"
+            )
+        variables = tuple(present)
+    return SafeCommand("solve", equations=equations, variables=variables)
+
+
+def _integrate(body: str, limits: ParserLimits) -> SafeCommand:
+    head, clauses = _split_clauses(body)
+    keywords = tuple(word for word, _ in clauses)
+    if keywords not in {(), ("wrt",), ("from", "to"), ("from", "to", "wrt")}:
+        raise MathSyntaxError("Use 'integrate <expr> [dx] [from <lower> to <upper>]' or '... wrt x'")
+    parts = dict(clauses)
+
+    head, head_letter = _split_differential(head)
+    upper_text = parts.get("to")
+    tail_letter = None
+    if upper_text is not None and "wrt" not in parts:
+        upper_text, tail_letter = _split_differential(upper_text)
+    given = [text for text in (head_letter, tail_letter, parts.get("wrt")) if text is not None]
+    if len(given) > 1:
+        raise AmbiguousNotationError("Give the variable once: use either 'dx' or 'wrt x'")
+    explicit = _variable(given[0], limits) if given else None
+
+    expr = _expression(head, "integrand", limits)
+    bounds = None
+    if "from" in parts:
+        bounds = (_expression(parts["from"], "lower bound", limits), _expression(upper_text, "upper bound", limits))
+    variable = _select_variable(expr, explicit, "'integrate x*y dx' or '... wrt x'")
+    if bounds is not None and any(variable in b.free_symbols for b in bounds):
+        raise AmbiguousNotationError(f"The bounds must not contain the integration variable {variable.name}")
+    return SafeCommand("integrate", expression=expr, variables=(variable,), bounds=bounds)
+
+
+def _differentiate(body: str, limits: ParserLimits) -> SafeCommand:
+    leibniz = _LEIBNIZ_RE.match(body)
+    if leibniz is not None:
+        top_hat, top_plain, letter, bottom_hat, bottom_plain = leibniz.groups()
+        top, bottom = top_hat or top_plain, bottom_hat or bottom_plain
+        if top != bottom:
+            raise MathSyntaxError("The derivative order must match, e.g. d^2/dx^2")
+        order = int(top) if top is not None else 1
+        rest = body[leibniz.end():]
+        if _markers(rest):
+            raise MathSyntaxError("Use either d/dx or 'wrt x', not both, and no other clause")
+        explicit = _variable(letter, limits)
+        expr = _expression(rest, "expression to differentiate", limits)
+    elif _LEIBNIZ_START_RE.match(body):
+        raise MathSyntaxError("Write the derivative as d/dx f, d^2/dx^2 f or d2/dx2 f")
+    else:
+        head, clauses = _split_clauses(body)
+        if tuple(word for word, _ in clauses) not in {(), ("wrt",)}:
+            raise MathSyntaxError("Use 'differentiate <expr> [wrt x]' or 'd/dx <expr>'")
+        order = 1
+        explicit = _variable(clauses[0][1], limits) if clauses else None
+        expr = _expression(head, "expression to differentiate", limits)
+    if order < 1:
+        raise MathSyntaxError("The derivative order must be at least 1")
+    if order > MAX_DERIVATIVE_ORDER:
+        raise LimitExceededError("max_derivative_order", f"The derivative order must be 1 to {MAX_DERIVATIVE_ORDER}")
+    variable = _select_variable(expr, explicit, "'differentiate x*y wrt x' or 'd/dx x*y'")
+    return SafeCommand("diff", expression=expr, variables=(variable,), order=order)
+
+
+def _limit(body: str, limits: ParserLimits) -> SafeCommand:
+    depths = _depths(body)
+    separators = [(start, end) for word, start, end in _markers(body) if word in {"as", "at"}]
+    separators += [(i, i + 1) for i, char in enumerate(body) if char == "," and depths[i] == 0]
+    if len(separators) != 1:
+        raise MathSyntaxError("Use 'limit <expr> as x -> <point>' (one 'as' or one comma)")
+    start, end = separators[0]
+    expr_text, target = body[:start], body[end:]
+    if _markers(expr_text):
+        raise MathSyntaxError("Use 'limit <expr> as x -> <point>'")
+
+    target_depths = _depths(target)
+    arrows = [
+        (i, i + len(arrow)) for arrow in _ARROWS for i in range(len(target))
+        if target.startswith(arrow, i) and target_depths[i] == 0
+    ]
+    arrows += [(s, e) for word, s, e in _markers(target) if word == "to"]
+    arrows += [(i, i + 1) for i, char in enumerate(target) if char == "=" and target_depths[i] == 0]
+    if len(arrows) != 1 or len(_markers(target)) != sum(1 for w, _, _ in _markers(target) if w == "to"):
+        raise MathSyntaxError("Write the target as 'x -> 0', 'x to 0' or 'x = 0'")
+    split_start, split_end = arrows[0]
+    variable = _variable(target[:split_start], limits)
+
+    point_text = _require(target[split_end:], "limit point")
+    direction = "+-"
+    if len(point_text) > 1 and point_text[-1] in "+-":
+        direction, point_text = point_text[-1], point_text[:-1]
+    point = _expression(point_text, "limit point", limits)
+    if direction != "+-" and point in (oo, -oo):
+        raise MathSyntaxError("A one-sided limit needs a finite point")
+    if variable in point.free_symbols:
+        raise AmbiguousNotationError("The limit point must not contain the limit variable")
+    expr = _expression(expr_text, "expression", limits)
+    return SafeCommand("limit", expression=expr, variables=(variable,), point=point, direction=direction)
+
+
+_HANDLERS = {"solve": _solve, "integrate": _integrate, "diff": _differentiate, "limit": _limit}
+
+
+def parse_safe_command(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> SafeCommand:
+    """Safely parse an untrusted solve / integrate / differentiate / limit command."""
+    check_limits_object(limits)
+    if not isinstance(text, str):
+        raise MathSyntaxError("Input must be text.")
+    text = str.__str__(text)  # plain str copy
+    check_input_length(text, limits)
+    stripped = text.strip(" \t")
+    if not stripped:
+        raise MathSyntaxError("Please enter a command.")
+
+    match = _COMMAND_RE.match(stripped)
+    if match is not None:
+        operation = _COMMAND_OPERATION[" ".join(match.group(1).lower().split())]
+        body = stripped[match.end():]
+        _require(body, "expression after the command word")
+        return _HANDLERS[operation](body, limits)
+    if _LEIBNIZ_START_RE.match(stripped):
+        return _differentiate(stripped, limits)
+    raise MathSyntaxError("Unknown command. Start with solve, integrate, differentiate, d/dx or limit.")
