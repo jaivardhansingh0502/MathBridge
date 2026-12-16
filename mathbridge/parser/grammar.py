@@ -25,9 +25,23 @@ from __future__ import annotations
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from mathbridge.parser.limits import DEFAULT_LIMITS, ParserLimits, check_depth
+import re
+
+from mathbridge.parser.limits import (
+    DEFAULT_LIMITS,
+    ParserLimits,
+    check_depth,
+    check_limits_object,
+    check_number_digits,
+    check_token_count,
+)
 from mathbridge.parser.tokenizer import (
+    ASCII_OPERATORS,
     CONSTANT,
+    CONSTANT_NAMES,
+    GREEK_NAMES,
+    RESERVED_WORDS,
+    ROOT_SIGNS,
     END,
     FUNCTION,
     FUNCTION_ARITY,
@@ -418,17 +432,86 @@ class _Parser:
         raise MathSyntaxError(f"Unexpected {_describe(token)}", token.position)
 
 
+# What the tokenizer can produce, re-checked for token sequences built outside it.
+_TOKEN_NUMBER_RE = re.compile(r"([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?")
+_GREEK_ALTERNATIVES = "|".join(sorted(GREEK_NAMES, key=len, reverse=True))
+# A name: one letter or a Greek name, an optional index (x1, x_a), then optional primes, which
+# only the ODE layer adds (derivative placeholders such as y''; the tokenizer rejects "'").
+_TOKEN_SYMBOL_RE = re.compile(r"(?:" + _GREEK_ALTERNATIVES + r"|[A-Za-z])(?:[0-9]+|_[A-Za-z0-9]+)?'{0,20}")
+_FIXED_TOKEN_TEXT = MappingProxyType({LPAREN: frozenset({"("}), RPAREN: frozenset({")"}), END: frozenset({""})})
+
+
+def _invalid_token(token: Token) -> MathSyntaxError:
+    return MathSyntaxError("Internal error: invalid token", token.position if type(token.position) is int else None)
+
+
+def _check_token(token: Token, limits: ParserLimits) -> None:
+    if type(token) is not Token or type(token.kind) is not str or type(token.text) is not str:
+        raise MathSyntaxError("Internal error: invalid token")
+    if type(token.position) is not int or token.position < 0 or len(token.text) > limits.max_input_length:
+        raise _invalid_token(token)
+    kind, text = token.kind, token.text
+    if kind == NUMBER:
+        if _TOKEN_NUMBER_RE.fullmatch(text) is None:
+            raise _invalid_token(token)
+        check_number_digits(text, token.position, limits)
+    elif kind == SYMBOL:
+        if (
+            _TOKEN_SYMBOL_RE.fullmatch(text) is None or "__" in text
+            or text in CONSTANT_NAMES or text in FUNCTION_ARITY or text in RESERVED_WORDS
+        ):
+            raise _invalid_token(token)
+    elif kind == CONSTANT:
+        if text not in CONSTANT_NAMES:
+            raise _invalid_token(token)
+    elif kind == FUNCTION:
+        if text not in FUNCTION_ARITY:
+            raise _invalid_token(token)
+    elif kind == OPERATOR:
+        if len(text) != 1 or text not in ASCII_OPERATORS:
+            raise _invalid_token(token)
+    elif kind == ROOT:
+        if text not in ROOT_SIGNS.values():
+            raise _invalid_token(token)
+    elif kind not in _FIXED_TOKEN_TEXT or text not in _FIXED_TOKEN_TEXT[kind]:
+        raise _invalid_token(token)
+
+
+def _checked_tokens(tokens: tuple[Token, ...], limits: ParserLimits) -> tuple[Token, ...]:
+    """Re-validate a token sequence built outside the tokenizer (e.g. by the ODE layer):
+    same kinds, texts and number limits as the tokenizer, one END at the end, token count."""
+    check_limits_object(limits)
+    if type(tokens) is not tuple or not tokens:
+        raise MathSyntaxError("Internal error: invalid token sequence")
+    check_token_count(len(tokens) - 1, limits)
+    for token in tokens:
+        _check_token(token, limits)
+    if tokens[-1].kind != END or any(token.kind == END for token in tokens[:-1]):
+        raise MathSyntaxError("Internal error: invalid token sequence")
+    return tokens
+
+
 def parse_expression_ast(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> Node:
     """Parse one expression (no '=') into an AST."""
-    parser = _Parser(tokenize(text, limits), limits)
+    return parse_expression_tokens(tokenize(text, limits), limits)
+
+
+def parse_equation_ast(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> tuple[Node, Node]:
+    """Parse 'lhs = rhs' (exactly one '=') into two ASTs."""
+    return parse_equation_tokens(tokenize(text, limits), limits)
+
+
+def parse_expression_tokens(tokens: tuple[Token, ...], limits: ParserLimits = DEFAULT_LIMITS) -> Node:
+    """Parse an already tokenized expression (tuple of Token ending with END)."""
+    parser = _Parser(_checked_tokens(tokens, limits), limits)
     node = parser.expression(0)
     parser.expect_end()
     return node
 
 
-def parse_equation_ast(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> tuple[Node, Node]:
-    """Parse 'lhs = rhs' (exactly one '=') into two ASTs."""
-    parser = _Parser(tokenize(text, limits), limits)
+def parse_equation_tokens(tokens: tuple[Token, ...], limits: ParserLimits = DEFAULT_LIMITS) -> tuple[Node, Node]:
+    """Parse an already tokenized 'lhs = rhs' (exactly one '=')."""
+    parser = _Parser(_checked_tokens(tokens, limits), limits)
     first = parser._peek()
     if parser._is_operator(first, "="):
         raise MathSyntaxError("The left side of the equation is empty", first.position)

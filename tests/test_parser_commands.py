@@ -291,8 +291,8 @@ def test_results_are_immutable_and_independent() -> None:
 
 
 _ALLOWED_IMPORTS = {
-    "__future__", "dataclasses", "re", "sympy",
-    "mathbridge.parser.builder", "mathbridge.parser.limits", "mathbridge.parser.tokenizer",
+    "__future__", "dataclasses", "re", "sympy", "types",
+    "mathbridge.parser.builder", "mathbridge.parser.limits", "mathbridge.parser.tokenizer", "mathbridge.parser.ode",
 }
 _FORBIDDEN_CALLS = {
     "eval", "exec", "compile", "__import__", "getattr", "setattr", "delattr", "globals", "locals",

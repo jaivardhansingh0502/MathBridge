@@ -1,4 +1,4 @@
-"""Safe command layer for solve / integrate / differentiate / limit.
+"""Safe command layer for solve / integrate / differentiate / partial / limit / ode.
 
 A command such as ``integrate x^2 dx from 0 to 1`` is split into its parts with a small
 allowlisted grammar (command words and clause keywords at bracket depth 0 only). Every
@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from sympy import Expr, Symbol, oo
 
 from mathbridge.parser.builder import parse_safe_equation, parse_safe_expression
 from mathbridge.parser.limits import DEFAULT_LIMITS, LimitExceededError, ParserLimits, check_input_length, check_limits_object
+from mathbridge.parser.ode import SafeODE, looks_like_ode, parse_safe_ode
 from mathbridge.parser.tokenizer import AmbiguousNotationError, MathSyntaxError
 
 # Provisional limits (need team approval), on top of ParserLimits.
@@ -25,25 +27,31 @@ MAX_EQUATIONS = 10
 MAX_VARIABLES = 10
 MAX_DERIVATIVE_ORDER = 10
 
-OPERATIONS = frozenset({"solve", "integrate", "diff", "limit"})
+OPERATIONS = frozenset({"solve", "integrate", "diff", "partial", "limit", "ode"})
 
 # Command words (case-insensitive), longest alternatives first. A space or the end must follow.
 _COMMAND_RE = re.compile(
-    r"(solve|integrate|integral[ \t]+of|integral|int|differentiate|derivative[ \t]+of|derivative|diff|limit|lim)"
+    r"(solve[ \t]+ode|ode|dsolve|solve|integrate|integral[ \t]+of|integral|int|differentiate|derivative[ \t]+of|derivative|diff|limit|lim"
+    r"|partial[ \t]+differentiation[ \t]+of|partial[ \t]+derivative[ \t]+of|partial[ \t]+diff|partial)"
     r"(?:[ \t]+|$)",
     re.IGNORECASE,
 )
-_COMMAND_OPERATION = {
+_COMMAND_OPERATION = MappingProxyType({
     "solve": "solve",
     "integrate": "integrate", "integral of": "integrate", "integral": "integrate", "int": "integrate",
     "differentiate": "diff", "derivative of": "diff", "derivative": "diff", "diff": "diff",
     "limit": "limit", "lim": "limit",
-}
+    "solve ode": "ode", "ode": "ode", "dsolve": "ode",
+    "partial differentiation of": "partial", "partial derivative of": "partial", "partial diff": "partial",
+    "partial": "partial",
+})
 
 # Leibniz notation: d/dx, d^2/dx^2, d2/dx2. Orders are at most 3 digits; a space or '(' must follow.
 _ORDER = r"(?:[ \t]*\^[ \t]*([0-9]{1,3})|([0-9]{1,3}))?"
 _LEIBNIZ_RE = re.compile(r"d" + _ORDER + r"[ \t]*/[ \t]*d[ \t]*([A-Za-z])" + _ORDER + r"(?=[ \t(])")
 _LEIBNIZ_START_RE = re.compile(r"d[ \t]*(?:\^[ \t]*)?[0-9]*[ \t]*/[ \t]*d")
+# Partial derivative notation: ∂/∂x, ∂^2/∂x^2.
+_PARTIAL_RE = re.compile(r"∂" + _ORDER + r"[ \t]*/[ \t]*∂[ \t]*([A-Za-z])" + _ORDER + r"(?=[ \t(])")
 
 # A keyword must stand alone: not glued to a preceding letter, digit, "_" or ".".
 _WORD_RE = re.compile(r"(?<![A-Za-z0-9_.])[A-Za-z][A-Za-z0-9_]*")
@@ -64,6 +72,9 @@ class SafeCommand:
     bounds: tuple[Expr, Expr] | None = None  # definite integral (lower, upper)
     point: Expr | None = None  # limit point
     direction: str | None = None  # limit direction: "+-", "+" or "-"
+    ode: SafeODE | None = None  # ode only
+    # diff / partial: differentiate once per entry of `variables`, the whole sequence `order` times
+    # (d^2/dx^2 f -> variables (x,), order 2; "partial f wrt x, y" -> variables (x, y), order 1).
 
 
 # ---------------------------------------------------------------------------
@@ -200,6 +211,8 @@ def _select_variable(expr: Expr, explicit: Symbol | None, hint: str) -> Symbol:
 # ---------------------------------------------------------------------------
 
 def _solve(body: str, limits: ParserLimits) -> SafeCommand:
+    if looks_like_ode(body):  # 'solve y' = y' is an ODE (as in the existing app)
+        return _ode(body, limits)
     head, clauses = _split_clauses(body)
     keywords = tuple(word for word, _ in clauses)
     if keywords not in {(), ("for",)}:
@@ -294,6 +307,48 @@ def _differentiate(body: str, limits: ParserLimits) -> SafeCommand:
     return SafeCommand("diff", expression=expr, variables=(variable,), order=order)
 
 
+def _check_derivative_count(count: int) -> None:
+    if count < 1:
+        raise MathSyntaxError("The derivative order must be at least 1")
+    if count > MAX_DERIVATIVE_ORDER:
+        raise LimitExceededError("max_derivative_order", f"At most {MAX_DERIVATIVE_ORDER} derivatives in total")
+
+
+def _partial(body: str, limits: ParserLimits) -> SafeCommand:
+    notation = _PARTIAL_RE.match(body)
+    if notation is not None:
+        top_hat, top_plain, letter, bottom_hat, bottom_plain = notation.groups()
+        top, bottom = top_hat or top_plain, bottom_hat or bottom_plain
+        if top != bottom:
+            raise MathSyntaxError("The derivative order must match, e.g. ∂^2/∂x^2")
+        order = int(top) if top is not None else 1
+        _check_derivative_count(order)
+        rest = body[notation.end():]
+        if _markers(rest):
+            raise MathSyntaxError("Use either ∂/∂x or 'wrt x', not both, and no other clause")
+        variables = (_variable(letter, limits),)
+        expr = _expression(rest, "expression to differentiate", limits)
+        return SafeCommand("partial", expression=expr, variables=variables, order=order)
+    if body.lstrip(" \t").startswith("∂"):
+        raise MathSyntaxError("Write the partial derivative as ∂/∂x f or ∂^2/∂x^2 f")
+    head, clauses = _split_clauses(body)
+    if tuple(word for word, _ in clauses) not in {(), ("wrt",)}:
+        raise MathSyntaxError("Use 'partial <expr> wrt x[, y ...]' or '∂/∂x <expr>'")
+    expr = _expression(head, "expression to differentiate", limits)
+    if clauses:
+        names = _split_commas(clauses[0][1])
+        _check_derivative_count(len(names))
+        variables = tuple(_variable(n, limits) for n in names)
+    else:
+        variables = (_select_variable(expr, None, "'partial x*y wrt x'"),)
+    return SafeCommand("partial", expression=expr, variables=variables)
+
+
+def _ode(body: str, limits: ParserLimits) -> SafeCommand:
+    result = parse_safe_ode(body, limits)
+    return SafeCommand("ode", variables=(result.variable,), order=result.order, ode=result)
+
+
 def _limit(body: str, limits: ParserLimits) -> SafeCommand:
     depths = _depths(body)
     separators = [(start, end) for word, start, end in _markers(body) if word in {"as", "at"}]
@@ -330,11 +385,14 @@ def _limit(body: str, limits: ParserLimits) -> SafeCommand:
     return SafeCommand("limit", expression=expr, variables=(variable,), point=point, direction=direction)
 
 
-_HANDLERS = {"solve": _solve, "integrate": _integrate, "diff": _differentiate, "limit": _limit}
+_HANDLERS = MappingProxyType({
+    "solve": _solve, "integrate": _integrate, "diff": _differentiate, "partial": _partial,
+    "limit": _limit, "ode": _ode,
+})
 
 
 def parse_safe_command(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> SafeCommand:
-    """Safely parse an untrusted solve / integrate / differentiate / limit command."""
+    """Safely parse an untrusted solve / integrate / differentiate / partial / limit / ode command."""
     check_limits_object(limits)
     if not isinstance(text, str):
         raise MathSyntaxError("Input must be text.")
@@ -352,4 +410,8 @@ def parse_safe_command(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> Safe
         return _HANDLERS[operation](body, limits)
     if _LEIBNIZ_START_RE.match(stripped):
         return _differentiate(stripped, limits)
-    raise MathSyntaxError("Unknown command. Start with solve, integrate, differentiate, d/dx or limit.")
+    if stripped.startswith("∂"):
+        return _partial(stripped, limits)
+    if looks_like_ode(stripped):  # a bare "y'' + y = 0" is an ODE (as in the existing app)
+        return _ode(stripped, limits)
+    raise MathSyntaxError("Unknown command. Start with solve, integrate, differentiate, d/dx, partial, limit or ode.")
