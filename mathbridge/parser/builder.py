@@ -137,7 +137,7 @@ class _Builder:
         if value.is_Rational:
             if max(abs(int(value.p)).bit_length(), int(value.q).bit_length()) > self._max_bits:
                 raise self._too_big("A number")
-        elif value.is_Float and value != 0 and value.is_finite:
+        elif value.is_Float and not value.is_zero and value.is_finite:  # Float(0.0) != 0 in SymPy
             magnitude = abs(value)
             if magnitude >= self._big or magnitude <= self._small:
                 raise self._too_big("A number")
