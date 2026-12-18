@@ -211,6 +211,14 @@ class _Builder:
         return self._checked(factorial(argument))
 
 
+def check_expression_statically(tokens: tuple[g.Token, ...], limits: ParserLimits = DEFAULT_LIMITS) -> None:
+    """Parse already tokenized input into an AST and run the static size guards on it, then discard it.
+    Nothing is built or evaluated: token, depth, digit, exponent and result-size limits raise
+    LimitExceededError (2^101, (2^100)^100); a statically undefined part (1/0) raises
+    UndefinedExpressionError."""
+    check_constant_sizes(g.parse_expression_tokens(tokens, limits), limits)
+
+
 def parse_safe_expression(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> Expr:
     """Safely parse untrusted text such as '2x^2 + sin(x)' into a SymPy expression."""
     node = g.parse_expression_ast(text, limits)
