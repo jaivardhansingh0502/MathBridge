@@ -317,8 +317,23 @@ def _solve(body: str, limits: ParserLimits) -> SafeCommand:
     return SafeCommand("solve", equations=equations, variables=variables)
 
 
+_AND_RE = re.compile(r"(?<![A-Za-z0-9_.])and(?![A-Za-z0-9_])", re.IGNORECASE)
+
+
+def _has_bound_list(clauses: list[tuple[str, str]]) -> bool:
+    """Several bound pairs ('from x = 0 to 1, y = 0 to 2', '... to 1 and y = 0 to 2'): two or more
+    'to' keywords, and the first 'to' clause continues with a depth-0 ',' or 'and'."""
+    to_texts = [text for word, text in clauses if word == "to"]
+    if len(to_texts) < 2:
+        return False
+    return len(_split_commas(to_texts[0])) > 1 or _AND_RE.search(to_texts[0]) is not None
+
+
 def _is_multiple_integral(head: str, clauses: list[tuple[str, str]]) -> bool:
-    """Two or more differentials (in the integrand or after 'to'), or 'wrt' with a list of variables."""
+    """Two or more differentials (in the integrand or after 'to'), 'wrt' with a list of variables,
+    or several bound pairs."""
+    if _has_bound_list(clauses):
+        return True
     parts = dict(clauses)
     if len(_split_differentials(head)[1]) > 1:
         return True

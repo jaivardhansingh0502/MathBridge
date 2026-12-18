@@ -183,6 +183,55 @@ def test_rejected(text: str) -> None:
         parse_safe_command(text)
 
 
+# Plain 'integrate' with several bound pairs is an attempted definite multiple integral: it gets the
+# same "not supported yet" error as 'double integrate ... from ...' (not the single-integral usage hint).
+PLAIN_BOUND_LISTS = [
+    "integrate x*y from x = 0 to 1, y = 0 to 2",
+    "integrate x*y from 0 to 1, 0 to 2",
+    "integrate x*y from x = 0 to 1 and y = 0 to 2",
+    "integrate x*y from x = 0 to 1 AND y = 0 to 2",
+    "integral of x*y*z from x = 0 to 1, y = 0 to 2, z = 0 to 3",
+    "INT x*y from x = 0 to y, y = 0 to 1",
+    "integrate x*y from x = 0 to 1, y = 0 to 2 dx dy",
+    "integrate x*y from x = 0 to 1, y = 0 to 2 wrt x, y",
+    "integrate x*y from x = -1 to max(1, 2), y = 0 to 2",
+    "integrate x*y from x = 0 to 1,y = 0 to 2",
+]
+
+
+@pytest.mark.parametrize("text", PLAIN_BOUND_LISTS)
+def test_plain_command_bound_lists_not_supported_yet(text: str) -> None:
+    with pytest.raises(MathSyntaxError) as info:
+        parse_safe_command(text)
+    assert str(info.value) == "Definite multiple integrals (with 'from ... to ...') are not supported yet"
+
+
+# Single definite integrals and their existing errors are unchanged by the bound-list check.
+SINGLE_DEFINITE = {
+    "integrate x from 0 to max(1, 2)": SafeCommand("integrate", expression=x, variables=(x,), bounds=(Integer(0), Integer(2))),
+    "integrate x*y from 0 to 1 dx": SafeCommand("integrate", expression=x * y, variables=(x,), bounds=(Integer(0), Integer(1))),
+    "integrate x*y dy from 0 to 2": SafeCommand("integrate", expression=x * y, variables=(y,), bounds=(Integer(0), Integer(2))),
+    "integrate x from 0 to 1 wrt x": SafeCommand("integrate", expression=x, variables=(x,), bounds=(Integer(0), Integer(1))),
+}
+
+
+@pytest.mark.parametrize("text", list(SINGLE_DEFINITE))
+def test_single_definite_integrals_unchanged(text: str) -> None:
+    assert parse_safe_command(text) == SINGLE_DEFINITE[text]
+
+
+@pytest.mark.parametrize("text, message", [
+    ("integrate x from 0 to 1 to 2", "Use 'integrate <expr>"),  # no ',' or 'and': not a bound list
+    ("integrate x from 0 to 1, 2", "Commas are only allowed"),  # one 'to': not a bound list
+    ("integrate x from x = 0 to 1", "'=' is not allowed"),  # named single bound: step 4B-2
+    ("integrate x from 0 to band to 2", "Use 'integrate <expr>"),  # 'band' is not the word 'and'
+    ("integrate x from 0 to sand y to 2", "Use 'integrate <expr>"),  # 'sand' is not the word 'and'
+])
+def test_other_definite_errors_unchanged(text: str, message: str) -> None:
+    with pytest.raises(MathSyntaxError, match=message):
+        parse_safe_command(text)
+
+
 # Exact hint wording: the example matches the number of integrals, and a wrong count names the
 # matching command, so users of the old parser know what to change.
 HINTS = {
