@@ -28,6 +28,7 @@ class ParserLimits:
     max_number_digits: int = 50
     max_exponent: int = 100
     max_result_digits: int = 1000
+    max_integral_order: int = 6  # integrals in one multiple integral (command layer, Task 02B-2 step 4B)
 
     def __post_init__(self) -> None:
         for name, value in (
@@ -37,6 +38,7 @@ class ParserLimits:
             ("max_number_digits", self.max_number_digits),
             ("max_exponent", self.max_exponent),
             ("max_result_digits", self.max_result_digits),
+            ("max_integral_order", self.max_integral_order),
         ):
             if type(value) is not int or value < 1:
                 raise TypeError(f"ParserLimits.{name} must be a positive int, got {value!r}")
