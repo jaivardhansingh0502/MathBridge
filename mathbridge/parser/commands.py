@@ -6,7 +6,11 @@ mathematical part is then parsed by the safe parser (``parse_safe_expression`` /
 ``parse_safe_equation``); nothing is evaluated or solved here. When the variable or the
 structure is unclear, the input is rejected with a hint instead of guessed.
 
-Standalone: the application does not use this module yet (Task 02B-2, step 1).
+Indefinite multiple integrals (``double integrate x*y dx dy``, ``iiint f wrt x, y, z``,
+``integrate f dx dy``) need explicit variables; they are kept in the written order, which is the
+integration order from the innermost integral outwards. Their parts share one token budget.
+
+Standalone: the application does not use this module yet (Task 02B-2, steps 1 and 4B).
 """
 
 from __future__ import annotations
@@ -17,21 +21,30 @@ from types import MappingProxyType
 
 from sympy import Expr, Symbol, oo
 
-from mathbridge.parser.builder import parse_safe_equation, parse_safe_expression
-from mathbridge.parser.limits import DEFAULT_LIMITS, LimitExceededError, ParserLimits, check_input_length, check_limits_object
+from mathbridge.parser.builder import check_expression_statically, parse_safe_equation, parse_safe_expression
+from mathbridge.parser.limits import (
+    DEFAULT_LIMITS,
+    LimitExceededError,
+    ParserLimits,
+    UndefinedExpressionError,
+    check_input_length,
+    check_limits_object,
+    check_token_count,
+)
 from mathbridge.parser.ode import SafeODE, looks_like_ode, parse_safe_ode
-from mathbridge.parser.tokenizer import AmbiguousNotationError, MathSyntaxError
+from mathbridge.parser.tokenizer import SYMBOL, AmbiguousNotationError, MathSyntaxError, Token, tokenize
 
 # Provisional limits (need team approval), on top of ParserLimits.
 MAX_EQUATIONS = 10
 MAX_VARIABLES = 10
 MAX_DERIVATIVE_ORDER = 10
 
-OPERATIONS = frozenset({"solve", "integrate", "diff", "partial", "limit", "ode"})
+OPERATIONS = frozenset({"solve", "integrate", "multi_integrate", "diff", "partial", "limit", "ode"})
 
 # Command words (case-insensitive), longest alternatives first. A space or the end must follow.
 _COMMAND_RE = re.compile(
-    r"(solve[ \t]+ode|ode|dsolve|solve|integrate|integral[ \t]+of|integral|int|differentiate|derivative[ \t]+of|derivative|diff|limit|lim"
+    r"((?:double|triple|quadruple|multiple)[ \t]+(?:integrate|integral[ \t]+of|integral)|iiiint|iiint|iint"
+    r"|solve[ \t]+ode|ode|dsolve|solve|integrate|integral[ \t]+of|integral|int|differentiate|derivative[ \t]+of|derivative|diff|limit|lim"
     r"|partial[ \t]+differentiation[ \t]+of|partial[ \t]+derivative[ \t]+of|partial[ \t]+diff|partial)"
     r"(?:[ \t]+|$)",
     re.IGNORECASE,
@@ -45,6 +58,25 @@ _COMMAND_OPERATION = MappingProxyType({
     "partial differentiation of": "partial", "partial derivative of": "partial", "partial diff": "partial",
     "partial": "partial",
 })
+# Multiple-integral command words: the first word fixes the number of integrals ("multiple": any, at least 2).
+_MULTI_INTEGRAL_ORDER = MappingProxyType({
+    "double": 2, "iint": 2, "triple": 3, "iiint": 3, "quadruple": 4, "iiiint": 4, "multiple": None,
+})
+_ORDER_NAMES = MappingProxyType({2: "double", 3: "triple", 4: "quadruple"})
+_EXAMPLE_VARIABLES = "xyzwuv"  # for hints only
+
+
+def _command_for(count: int) -> str:
+    """The command word that matches a number of integrals (for hints)."""
+    if count == 1:
+        return "integrate"
+    return f"{_ORDER_NAMES[count]} integrate" if count in _ORDER_NAMES else "multiple integrate"
+
+
+def _variables_hint(count: int) -> str:
+    """'... dx dy' or '... wrt x, y' with `count` example variables (2 to 6)."""
+    names = _EXAMPLE_VARIABLES[:max(2, min(count, len(_EXAMPLE_VARIABLES)))]
+    return "'... " + " ".join(f"d{n}" for n in names) + "' or '... wrt " + ", ".join(names) + "'"
 
 # Leibniz notation: d/dx, d^2/dx^2, d2/dx2. Orders are at most 3 digits; a space or '(' must follow.
 _ORDER = r"(?:[ \t]*\^[ \t]*([0-9]{1,3})|([0-9]{1,3}))?"
@@ -73,6 +105,8 @@ class SafeCommand:
     point: Expr | None = None  # limit point
     direction: str | None = None  # limit direction: "+-", "+" or "-"
     ode: SafeODE | None = None  # ode only
+    # multi_integrate: indefinite; `variables` in integration order, innermost integral first
+    # ("double integrate f dx dy" -> (x, y): integrate over x, then over y).
     # diff / partial: differentiate once per entry of `variables`, the whole sequence `order` times
     # (d^2/dx^2 f -> variables (x,), order 2; "partial f wrt x, y" -> variables (x, y), order 1).
 
@@ -159,6 +193,17 @@ def _split_differential(text: str) -> tuple[str, str | None]:
     return text[:match.start()], match.group(1)
 
 
+def _split_differentials(text: str) -> tuple[str, list[str]]:
+    """Remove all trailing differentials ('... dx dy dz'); letters in written order.
+    Each step removes at least two characters, so the loop is bounded by the input length."""
+    letters: list[str] = []
+    while True:
+        text, letter = _split_differential(text)
+        if letter is None:
+            return text, letters[::-1]
+        letters.append(letter)
+
+
 def _require(text: str, what: str) -> str:
     stripped = text.strip(" \t")
     if not stripped:
@@ -179,6 +224,50 @@ def _variable(text: str, limits: ParserLimits) -> Symbol:
     if not isinstance(value, Symbol):
         raise MathSyntaxError("A variable must be a single name such as x, t or theta")
     return value
+
+
+class _TokenBudget:
+    """Tokens of one command: all its parts share ParserLimits.max_tokens, so splitting an input
+    into parts cannot exceed the limit of a single expression. One budget per command; never shared."""
+
+    __slots__ = ("_limits", "_used")
+
+    def __init__(self, limits: ParserLimits) -> None:
+        self._limits = limits
+        self._used = 0
+
+    def _tokens(self, text: str, what: str) -> tuple[Token, ...]:
+        tokens = tokenize(_require(text, what), self._limits)
+        self._used += len(tokens) - 1  # without the end token
+        check_token_count(self._used, self._limits)  # before the part is parsed or built
+        return tokens
+
+    def expression(self, text: str, what: str) -> Expr:
+        self._tokens(text, what)
+        return parse_safe_expression(text.strip(" \t"), self._limits)
+
+    def syntax(self, text: str, what: str) -> tuple[Token, ...]:
+        """Check that `text` is one expression within all limits, without building or evaluating it.
+        A statically undefined value (1/0) is still valid syntax: it is reported when bounds are built."""
+        tokens = self._tokens(text, what)
+        try:
+            check_expression_statically(tokens, self._limits)
+        except UndefinedExpressionError:
+            pass
+        return tokens
+
+    def name(self, text: str) -> None:
+        """A variable name by the tokenizer's rules: exactly one SYMBOL token (not a constant such
+        as e, pi or I, not a function name, not a product such as xy)."""
+        tokens = self._tokens(text, "variable")
+        if len(tokens) != 2 or tokens[0].kind != SYMBOL:
+            raise MathSyntaxError("A bound variable must be a single name such as x, t or theta")
+
+    def variable(self, text: str) -> Symbol:
+        value = self.expression(text, "variable")
+        if not isinstance(value, Symbol):
+            raise MathSyntaxError("A variable must be a single name such as x, t or theta")
+        return value
 
 
 def _names(symbols) -> str:
@@ -250,8 +339,175 @@ def _solve(body: str, limits: ParserLimits) -> SafeCommand:
     return SafeCommand("solve", equations=equations, variables=variables)
 
 
+_AND_RE = re.compile(r"(?<![A-Za-z0-9_.])and(?![A-Za-z0-9_])", re.IGNORECASE)
+
+
+def _top_level(text: str, pattern: re.Pattern | str) -> list[tuple[int, int]]:
+    """Spans of depth-0 matches of `pattern` (a regex or one character) in a balanced text."""
+    depths = _depths(text)
+    if isinstance(pattern, str):
+        return [(i, i + 1) for i, char in enumerate(text) if char == pattern and depths[i] == 0]
+    return [m.span() for m in pattern.finditer(text) if depths[m.start()] == 0]
+
+
+def _split_separator(text: str) -> tuple[str, str] | None:
+    """'1, y = 0' or '1 and y = 0' -> ('1', 'y = 0'): exactly one depth-0 ',' or 'and', not both."""
+    separators = _top_level(text, ",") + _top_level(text, _AND_RE)
+    if len(separators) != 1:
+        return None
+    start, end = separators[0]
+    return text[:start], text[end:]
+
+
+def _bound_pairs(
+    clauses: list[tuple[str, str]], leading_wrt: bool = False
+) -> tuple[list[tuple[str, str]], list[str], str | None] | None:
+    """Structure only: 'from L1 to U1, L2 to U2 ... [dx dy | wrt ...]' -> ([(L1, U1), (L2, U2), ...],
+    trailing differential letters, 'wrt' text or None), or None if the clauses do not have that shape
+    (one 'from', then one or more 'to', each pair separated by exactly one depth-0 ',' or 'and';
+    with `leading_wrt`, 'wrt ...' may also come first). The parts are not checked here."""
+    words = [word for word, _ in clauses]
+    wrt_text = None
+    if leading_wrt and words and words[0] == "wrt":
+        wrt_text, clauses, words = clauses[0][1], clauses[1:], words[1:]
+    if words and words[-1] == "wrt":
+        if wrt_text is not None:
+            return None
+        wrt_text, words = clauses[-1][1], words[:-1]
+    if len(words) < 2 or words[0] != "from" or any(word != "to" for word in words[1:]):
+        return None
+    pairs, lower = [], clauses[0][1]
+    to_texts = [text for _, text in clauses[1:len(words)]]
+    for text in to_texts[:-1]:
+        parts = _split_separator(text)
+        if parts is None:
+            return None
+        pairs.append((lower, parts[0]))
+        lower = parts[1]
+    last, letters = (to_texts[-1], []) if wrt_text is not None else _split_differentials(to_texts[-1])
+    pairs.append((lower, last))
+    return pairs, letters, wrt_text
+
+
+def _check_order(count: int, limits: ParserLimits) -> None:
+    if count > limits.max_integral_order:
+        raise LimitExceededError("max_integral_order", f"At most {limits.max_integral_order} integrals are allowed")
+
+
+def _check_lower(text: str, budget: _TokenBudget) -> None:
+    """A named lower bound 'x = 0' (variable rules for the name, syntax for the value) or a plain
+    expression. Provisional: a plain bare variable ('y to 2') is ambiguous, as it reads like a named
+    bound missing '= <lower>'; constants (pi, e) and other expressions are plain lower bounds."""
+    equals = _top_level(text, "=")
+    if len(equals) == 1:
+        budget.name(text[:equals[0][0]])
+        budget.syntax(text[equals[0][1]:], "lower bound")
+        return
+    tokens = budget.syntax(text, "lower bound")  # any '=' left is rejected by the grammar
+    if len(tokens) == 2 and tokens[0].kind == SYMBOL:
+        raise AmbiguousNotationError("A bare variable as a lower bound is ambiguous; write 'y = <lower> to <upper>'")
+
+
+def _check_definite_multiple(
+    head: str, clauses: list[tuple[str, str]], limits: ParserLimits, minimum_pairs: int, leading_wrt: bool = False
+) -> bool | None:
+    """Check an (unsupported) definite multiple integral without building or evaluating anything.
+
+    True if the bound clauses form at least `minimum_pairs` complete pairs and the integrand, every
+    name and bound, and every explicit variable (differentials, 'wrt') pass the safe tokenizer,
+    grammar and static size guards; False if a part is incomplete or malformed; None if the parts
+    were not checked (no bound-pair structure, or fewer than `minimum_pairs` pairs).
+    max_integral_order is checked against the bound pairs and the explicit variables before any part
+    is parsed; all parts share one token budget; every part is checked even after a malformed one,
+    so no part escapes the limits; resource-limit errors propagate."""
+    shape = _bound_pairs(clauses, leading_wrt)
+    if shape is None:
+        return None
+    pairs, tail_letters, wrt_text = shape
+    integrand, head_letters = _split_differentials(head)
+    letters = head_letters + tail_letters
+    wrt_names = _split_commas(wrt_text) if wrt_text is not None else []
+    _check_order(len(pairs), limits)  # before any part is parsed
+    _check_order(max(len(letters), len(wrt_names)), limits)
+    if len(pairs) < minimum_pairs:
+        return None
+    budget = _TokenBudget(limits)
+    checks = [lambda: budget.syntax(integrand, "integrand")]
+    for lower, upper in pairs:
+        checks.append(lambda lower=lower: _check_lower(lower, budget))
+        checks.append(lambda upper=upper: budget.syntax(upper, "upper bound"))
+    checks.extend(lambda name=name: budget.name(name) for name in letters + wrt_names)
+    complete = True
+    for check in checks:
+        try:
+            check()
+        except MathSyntaxError:
+            complete = False
+    return complete
+
+
+def _is_multiple_integral(head: str, clauses: list[tuple[str, str]]) -> bool:
+    """Two or more differentials (in the integrand or after 'to'), or 'wrt' with a list of variables."""
+    parts = dict(clauses)
+    if len(_split_differentials(head)[1]) > 1:
+        return True
+    if "to" in parts and len(_split_differentials(parts["to"])[1]) > 1:
+        return True
+    return "wrt" in parts and len(_split_commas(parts["wrt"])) > 1
+
+
+_NOT_SUPPORTED = "Definite multiple integrals (with 'from ... to ...') are not supported yet"
+
+
+def _multi_integrate(body: str, limits: ParserLimits, required: int | None, bounds_checked: bool = False) -> SafeCommand:
+    """Indefinite multiple integral; `required` is the number of integrals named by the command word.
+    Definite ones are rejected as not supported yet, after the order and resource checks
+    (skipped when the caller has already run them: `bounds_checked`)."""
+    if required is not None:
+        _check_order(required, limits)
+    head, clauses = _split_clauses(body)
+    keywords = tuple(word for word, _ in clauses)
+    if "from" in keywords or "to" in keywords:
+        if not bounds_checked and _check_definite_multiple(head, clauses, limits, 1, leading_wrt=True) is None:
+            raise MathSyntaxError("Write the bounds as 'from x = 0 to 1, y = 0 to 2' after the integrand")
+        raise MathSyntaxError(_NOT_SUPPORTED)
+    if keywords not in {(), ("wrt",)}:
+        raise MathSyntaxError("Use 'double integrate <expr> dx dy' or 'double integrate <expr> wrt x, y'")
+
+    head, letters = _split_differentials(head)
+    if letters and clauses:
+        raise AmbiguousNotationError("Give the variables once: use either 'dx dy' or 'wrt x, y'")
+    names = letters or (_split_commas(clauses[0][1]) if clauses else [])
+    if not names:
+        raise AmbiguousNotationError(
+            f"Say the integration variables in order, innermost first, e.g. {_variables_hint(required or 2)}"
+        )
+    _check_order(len(names), limits)  # before anything is parsed
+    if required is None and len(names) < 2:
+        raise MathSyntaxError("A multiple integral needs at least 2 variables, e.g. 'dx dy'")
+    if required is not None and len(names) != required:
+        raise MathSyntaxError(
+            f"A {_ORDER_NAMES[required]} integral needs exactly {required} variables, got {len(names)};"
+            f" for {len(names)} use '{_command_for(len(names))}'"
+        )
+
+    budget = _TokenBudget(limits)
+    variables = tuple(budget.variable(name) for name in names)
+    if len(set(variables)) != len(variables):
+        raise MathSyntaxError("Each integration variable may appear only once")
+    expr = budget.expression(head, "integrand")
+    return SafeCommand("multi_integrate", expression=expr, variables=variables)
+
+
 def _integrate(body: str, limits: ParserLimits) -> SafeCommand:
     head, clauses = _split_clauses(body)
+    # Two or more complete bound pairs: an attempted definite multiple integral. Checked once here;
+    # a malformed list keeps the single-integral error unless differentials or 'wrt' make it multiple.
+    checked = _check_definite_multiple(head, clauses, limits, 2)
+    if checked:
+        raise MathSyntaxError(_NOT_SUPPORTED)
+    if _is_multiple_integral(head, clauses):
+        return _multi_integrate(body, limits, None, bounds_checked=checked is not None)
     keywords = tuple(word for word, _ in clauses)
     if keywords not in {(), ("wrt",), ("from", "to"), ("from", "to", "wrt")}:
         raise MathSyntaxError("Use 'integrate <expr> [dx] [from <lower> to <upper>]' or '... wrt x'")
@@ -404,10 +660,12 @@ def parse_safe_command(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> Safe
 
     match = _COMMAND_RE.match(stripped)
     if match is not None:
-        operation = _COMMAND_OPERATION[" ".join(match.group(1).lower().split())]
+        words = match.group(1).lower().split()
         body = stripped[match.end():]
         _require(body, "expression after the command word")
-        return _HANDLERS[operation](body, limits)
+        if words[0] in _MULTI_INTEGRAL_ORDER:
+            return _multi_integrate(body, limits, _MULTI_INTEGRAL_ORDER[words[0]])
+        return _HANDLERS[_COMMAND_OPERATION[" ".join(words)]](body, limits)
     if _LEIBNIZ_START_RE.match(stripped):
         return _differentiate(stripped, limits)
     if stripped.startswith("∂"):
