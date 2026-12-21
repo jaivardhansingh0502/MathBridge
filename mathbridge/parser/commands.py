@@ -10,6 +10,12 @@ Indefinite multiple integrals (``double integrate x*y dx dy``, ``iiint f wrt x, 
 ``integrate f dx dy``) need explicit variables; they are kept in the written order, which is the
 integration order from the innermost integral outwards. Their parts share one token budget.
 
+Definite multiple integrals give one bound pair per variable, named (``from x = 0 to 1, y = 0 to x``)
+or plain with explicit variables (``dx dy from 0 to y, 0 to 1``: pairs in the order of the variables).
+Named bounds without explicit variables are ordered by their dependencies (`_integration_order`); an
+explicit order is kept or rejected, never changed. Nothing is built until every part, the structure
+and the order have been checked.
+
 Standalone: the application does not use this module yet (Task 02B-2, steps 1 and 4B).
 """
 
@@ -105,8 +111,10 @@ class SafeCommand:
     point: Expr | None = None  # limit point
     direction: str | None = None  # limit direction: "+-", "+" or "-"
     ode: SafeODE | None = None  # ode only
-    # multi_integrate: indefinite; `variables` in integration order, innermost integral first
+    multi_bounds: tuple[tuple[Expr, Expr], ...] = ()  # definite multi_integrate only: (lower, upper) per variable
+    # multi_integrate: `variables` in integration order, innermost integral first
     # ("double integrate f dx dy" -> (x, y): integrate over x, then over y).
+    # multi_bounds[i] belongs to variables[i]; empty for an indefinite integral.
     # diff / partial: differentiate once per entry of `variables`, the whole sequence `order` times
     # (d^2/dx^2 f -> variables (x,), order 2; "partial f wrt x, y" -> variables (x, y), order 1).
 
@@ -230,11 +238,12 @@ class _TokenBudget:
     """Tokens of one command: all its parts share ParserLimits.max_tokens, so splitting an input
     into parts cannot exceed the limit of a single expression. One budget per command; never shared."""
 
-    __slots__ = ("_limits", "_used")
+    __slots__ = ("_limits", "_used", "undefined")
 
     def __init__(self, limits: ParserLimits) -> None:
         self._limits = limits
         self._used = 0
+        self.undefined: UndefinedExpressionError | None = None
 
     def _tokens(self, text: str, what: str) -> tuple[Token, ...]:
         tokens = tokenize(_require(text, what), self._limits)
@@ -248,20 +257,22 @@ class _TokenBudget:
 
     def syntax(self, text: str, what: str) -> tuple[Token, ...]:
         """Check that `text` is one expression within all limits, without building or evaluating it.
-        A statically undefined value (1/0) is still valid syntax: it is reported when bounds are built."""
+        A statically undefined value (1/0) is still valid syntax: the first one is kept in `undefined`."""
         tokens = self._tokens(text, what)
         try:
             check_expression_statically(tokens, self._limits)
-        except UndefinedExpressionError:
-            pass
+        except UndefinedExpressionError as exc:
+            if self.undefined is None:
+                self.undefined = exc
         return tokens
 
-    def name(self, text: str) -> None:
+    def name(self, text: str) -> str:
         """A variable name by the tokenizer's rules: exactly one SYMBOL token (not a constant such
         as e, pi or I, not a function name, not a product such as xy)."""
         tokens = self._tokens(text, "variable")
         if len(tokens) != 2 or tokens[0].kind != SYMBOL:
             raise MathSyntaxError("A bound variable must be a single name such as x, t or theta")
+        return tokens[0].text
 
     def variable(self, text: str) -> Symbol:
         value = self.expression(text, "variable")
@@ -394,32 +405,87 @@ def _check_order(count: int, limits: ParserLimits) -> None:
         raise LimitExceededError("max_integral_order", f"At most {limits.max_integral_order} integrals are allowed")
 
 
-def _check_lower(text: str, budget: _TokenBudget) -> None:
-    """A named lower bound 'x = 0' (variable rules for the name, syntax for the value) or a plain
-    expression. Provisional: a plain bare variable ('y to 2') is ambiguous, as it reads like a named
+@dataclass(frozen=True, slots=True)
+class _Bound:
+    """One checked bound pair; nothing is built yet. `symbols` are the variable names written in the
+    two bounds, read from the tokens: SymPy would drop y from 'y-y' or '0*y'."""
+
+    name: str | None  # None for a plain pair '0 to 1'
+    lower: str
+    upper: str
+    symbols: frozenset[str]
+    glued: frozenset[str]  # see _glued_differentials
+
+
+@dataclass(frozen=True, slots=True)
+class _DefiniteParts:
+    """The checked parts of a definite multiple integral. If `error` is set, a part is malformed and
+    `bounds` / `explicit` are incomplete; `undefined` reports a statically undefined part (1/0)."""
+
+    integrand: str
+    glued: frozenset[str]  # in the integrand, see _glued_differentials
+    bounds: tuple[_Bound, ...]
+    explicit: tuple[str, ...]  # names from differentials and 'wrt', in written order
+    sources: int  # how many places give explicit variables
+    error: MathSyntaxError | None
+    undefined: UndefinedExpressionError | None
+
+
+def _symbol_names(tokens: tuple[Token, ...]) -> frozenset[str]:
+    """Variable names only: functions (sin) and constants (e, pi, I) have their own token kinds."""
+    return frozenset(token.text for token in tokens if token.kind == SYMBOL)
+
+
+def _glued_differentials(tokens: tuple[Token, ...]) -> frozenset[str]:
+    """Names written directly after a letter d: the tokenizer splits 'ydx' into y*d*x, so x is
+    returned. 'd*x' and 'd x' are ordinary products."""
+    return frozenset(
+        after.text for before, after in zip(tokens, tokens[1:])
+        if before.kind == after.kind == SYMBOL and before.text == "d" and after.position == before.position + 1
+    )
+
+
+def _check_bound(lower: str, upper: str, budget: _TokenBudget) -> _Bound:
+    """Check a named pair ('x = 0' to '1') or a plain pair ('0' to '1'). Both sides are always checked,
+    so a malformed lower bound does not hide the upper bound from the limits.
+    Provisional: a plain bare variable ('y to 2') is ambiguous, as it reads like a named
     bound missing '= <lower>'; constants (pi, e) and other expressions are plain lower bounds."""
-    equals = _top_level(text, "=")
-    if len(equals) == 1:
-        budget.name(text[:equals[0][0]])
-        budget.syntax(text[equals[0][1]:], "lower bound")
-        return
-    tokens = budget.syntax(text, "lower bound")  # any '=' left is rejected by the grammar
-    if len(tokens) == 2 and tokens[0].kind == SYMBOL:
-        raise AmbiguousNotationError("A bare variable as a lower bound is ambiguous; write 'y = <lower> to <upper>'")
+    name, value, lower_tokens, error = None, lower, (), None
+    try:
+        equals = _top_level(lower, "=")
+        if len(equals) == 1:
+            value = lower[equals[0][1]:]
+            name = budget.name(lower[:equals[0][0]])
+        lower_tokens = budget.syntax(value, "lower bound")  # any '=' left is rejected by the grammar
+        if name is None and len(lower_tokens) == 2 and lower_tokens[0].kind == SYMBOL:
+            shown = lower_tokens[0].text
+            raise AmbiguousNotationError(
+                f"A bare variable as a lower bound is ambiguous; write '{shown} = <lower> to <upper>' for a"
+                f" bound of {shown}, or '({shown}) to <upper>'"
+            )
+    except MathSyntaxError as exc:
+        error = exc
+    upper_tokens = budget.syntax(upper, "upper bound")
+    if error is not None:
+        raise error
+    return _Bound(
+        name, value, upper,
+        _symbol_names(lower_tokens) | _symbol_names(upper_tokens),
+        _glued_differentials(lower_tokens) | _glued_differentials(upper_tokens),
+    )
 
 
 def _check_definite_multiple(
     head: str, clauses: list[tuple[str, str]], limits: ParserLimits, minimum_pairs: int, leading_wrt: bool = False
-) -> bool | None:
-    """Check an (unsupported) definite multiple integral without building or evaluating anything.
+) -> _DefiniteParts | None:
+    """Check the parts of a definite multiple integral without building or evaluating anything.
 
-    True if the bound clauses form at least `minimum_pairs` complete pairs and the integrand, every
-    name and bound, and every explicit variable (differentials, 'wrt') pass the safe tokenizer,
-    grammar and static size guards; False if a part is incomplete or malformed; None if the parts
-    were not checked (no bound-pair structure, or fewer than `minimum_pairs` pairs).
-    max_integral_order is checked against the bound pairs and the explicit variables before any part
-    is parsed; all parts share one token budget; every part is checked even after a malformed one,
-    so no part escapes the limits; resource-limit errors propagate."""
+    None if the parts were not checked (no bound-pair structure, or fewer than `minimum_pairs` pairs).
+    Otherwise the integrand, every name and bound, and every explicit variable (differentials, 'wrt')
+    went through the safe tokenizer, grammar and static size guards; the first malformed part is
+    returned as `error`. max_integral_order is checked against the bound pairs and the explicit
+    variables before any part is parsed; all parts share one token budget; every part is checked even
+    after a malformed one, so no part escapes the limits; resource-limit errors propagate."""
     shape = _bound_pairs(clauses, leading_wrt)
     if shape is None:
         return None
@@ -432,18 +498,65 @@ def _check_definite_multiple(
     if len(pairs) < minimum_pairs:
         return None
     budget = _TokenBudget(limits)
-    checks = [lambda: budget.syntax(integrand, "integrand")]
-    for lower, upper in pairs:
-        checks.append(lambda lower=lower: _check_lower(lower, budget))
-        checks.append(lambda upper=upper: budget.syntax(upper, "upper bound"))
-    checks.extend(lambda name=name: budget.name(name) for name in letters + wrt_names)
-    complete = True
-    for check in checks:
+    errors: list[MathSyntaxError] = []
+
+    def attempt(check, *args):
         try:
-            check()
-        except MathSyntaxError:
-            complete = False
-    return complete
+            return check(*args)
+        except MathSyntaxError as exc:
+            errors.append(exc)
+            return None
+
+    integrand_tokens = attempt(budget.syntax, integrand, "integrand") or ()
+    bounds = [attempt(_check_bound, lower, upper, budget) for lower, upper in pairs]
+    explicit = [attempt(budget.name, name) for name in letters + wrt_names]
+    return _DefiniteParts(
+        integrand,
+        _glued_differentials(integrand_tokens),
+        tuple(bound for bound in bounds if bound is not None),
+        tuple(name for name in explicit if name is not None),
+        sum(1 for given in (head_letters, tail_letters, wrt_names) if given),
+        errors[0] if errors else None,
+        budget.undefined,
+    )
+
+
+def _integration_order(
+    dependencies: tuple[tuple[str, frozenset[str]], ...], explicit: tuple[str, ...] | None = None
+) -> tuple[str, ...]:
+    """Order the integration variables, innermost first, so that no bound uses a variable that has
+    already been integrated. `dependencies` holds (variable, names in its bounds) in written order;
+    names that are not integration variables are free parameters and are ignored.
+
+    Without `explicit`, the order is built from the outermost integral inwards: each step takes the
+    last written variable whose bounds use none of the other remaining ones. Independent bounds
+    therefore keep their written order, innermost first. An `explicit` order (the same variables) is
+    returned as it is, or rejected if the bounds contradict it; it is never changed."""
+    names = {name for name, _ in dependencies}
+    for name, used in dependencies:
+        if name in used:
+            raise AmbiguousNotationError(f"The bounds of {name} must not contain {name}")
+    remaining, outer_to_inner = list(dependencies), []
+    while remaining:
+        left = {name for name, _ in remaining}
+        chosen = next((item for item in reversed(remaining) if not item[1] & left), None)
+        if chosen is None:
+            cycle = ", ".join(name for name, _ in remaining)
+            raise MathSyntaxError(f"The bounds of {cycle} depend on each other in a circle")
+        remaining.remove(chosen)
+        outer_to_inner.append(chosen[0])
+    order = tuple(reversed(outer_to_inner))
+    if explicit is None:
+        return order
+    used_by = dict(dependencies)
+    for index, name in enumerate(explicit):
+        integrated = [inner for inner in explicit[:index] if inner in used_by[name] & names]
+        if integrated:
+            raise MathSyntaxError(
+                f"The bounds of {name} use {integrated[0]}, which is integrated first in the given order"
+                f" (innermost first); a possible order is {', '.join(order)}"
+            )
+    return explicit
 
 
 def _is_multiple_integral(head: str, clauses: list[tuple[str, str]]) -> bool:
@@ -456,21 +569,84 @@ def _is_multiple_integral(head: str, clauses: list[tuple[str, str]]) -> bool:
     return "wrt" in parts and len(_split_commas(parts["wrt"])) > 1
 
 
-_NOT_SUPPORTED = "Definite multiple integrals (with 'from ... to ...') are not supported yet"
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
-def _multi_integrate(body: str, limits: ParserLimits, required: int | None, bounds_checked: bool = False) -> SafeCommand:
-    """Indefinite multiple integral; `required` is the number of integrals named by the command word.
-    Definite ones are rejected as not supported yet, after the order and resource checks
-    (skipped when the caller has already run them: `bounds_checked`)."""
+def _definite_multiple(parts: _DefiniteParts, limits: ParserLimits, required: int | None) -> SafeCommand:
+    """Match the checked bounds to variables, order them, and only then build the expressions.
+    `required` is the number of integrals named by the command word."""
+    if parts.error is not None:
+        raise parts.error
+    bounds, explicit = parts.bounds, parts.explicit
+    if parts.sources > 1:
+        raise AmbiguousNotationError("Give the variables once: use either 'dx dy' or 'wrt x, y'")
+    named = tuple(bound.name for bound in bounds if bound.name is not None)
+    if named and len(named) != len(bounds):
+        raise AmbiguousNotationError("Name every bound or none, e.g. 'from x = 0 to 1, y = 0 to 2'")
+    if required is not None and len(bounds) != required:
+        raise MathSyntaxError(
+            f"A {_ORDER_NAMES[required]} integral needs exactly {required} bound pairs, got {len(bounds)}"
+        )
+    if explicit and len(explicit) != len(bounds):
+        raise MathSyntaxError(
+            f"{_count(len(bounds), 'bound pair')} but {_count(len(explicit), 'integration variable')};"
+            " give one '<lower> to <upper>' pair per variable"
+        )
+    if len(bounds) < 2:
+        raise MathSyntaxError("A multiple integral needs at least 2 bound pairs, e.g. 'from x = 0 to 1, y = 0 to 2'")
+    if len(set(named)) != len(named) or len(set(explicit)) != len(explicit):
+        raise MathSyntaxError("Each integration variable may appear only once")
+    if not named and not explicit:
+        raise AmbiguousNotationError(
+            "Say which variable each bound belongs to, e.g. 'from x = 0 to 1, y = 0 to 2',"
+            " or add the variables, e.g. 'dx dy'"
+        )
+    if named and explicit and set(named) != set(explicit):
+        raise MathSyntaxError(
+            f"The bounds are for {', '.join(named)} but the integration variables are {', '.join(explicit)}"
+        )
+    by_name = dict(zip(named or explicit, bounds))  # plain pairs: in the order of the variables
+    glued = sorted(parts.glued.union(*(bound.glued for bound in bounds)) & by_name.keys())
+    if glued:  # 'x*ydx': reading it as x*y*d*x would silently change the integrand
+        raise AmbiguousNotationError(
+            f"'d{glued[0]}' looks like a differential; put it at the end after a space, or write d*{glued[0]}"
+        )
+    order = _integration_order(
+        tuple((name, bound.symbols) for name, bound in by_name.items()), explicit or None
+    )
+    if parts.undefined is not None:  # after the structure, before anything is built
+        raise parts.undefined
+
+    # Every part is within the limits and its tokens are already counted: build without the budget.
+    expr = _expression(parts.integrand, "integrand", limits)
+    built = tuple(
+        (
+            _expression(by_name[name].lower, "lower bound", limits),
+            _expression(by_name[name].upper, "upper bound", limits),
+        )
+        for name in order
+    )
+    return SafeCommand(
+        "multi_integrate", expression=expr, variables=tuple(Symbol(name) for name in order), multi_bounds=built
+    )
+
+
+def _multi_integrate(
+    body: str, limits: ParserLimits, required: int | None, checked: _DefiniteParts | None = None
+) -> SafeCommand:
+    """Multiple integral; `required` is the number of integrals named by the command word.
+    `checked` holds the parts of a definite one if the caller has already checked them."""
     if required is not None:
         _check_order(required, limits)
     head, clauses = _split_clauses(body)
     keywords = tuple(word for word, _ in clauses)
     if "from" in keywords or "to" in keywords:
-        if not bounds_checked and _check_definite_multiple(head, clauses, limits, 1, leading_wrt=True) is None:
+        if checked is None:
+            checked = _check_definite_multiple(head, clauses, limits, 1, leading_wrt=True)
+        if checked is None:
             raise MathSyntaxError("Write the bounds as 'from x = 0 to 1, y = 0 to 2' after the integrand")
-        raise MathSyntaxError(_NOT_SUPPORTED)
+        return _definite_multiple(checked, limits, required)
     if keywords not in {(), ("wrt",)}:
         raise MathSyntaxError("Use 'double integrate <expr> dx dy' or 'double integrate <expr> wrt x, y'")
 
@@ -501,13 +677,13 @@ def _multi_integrate(body: str, limits: ParserLimits, required: int | None, boun
 
 def _integrate(body: str, limits: ParserLimits) -> SafeCommand:
     head, clauses = _split_clauses(body)
-    # Two or more complete bound pairs: an attempted definite multiple integral. Checked once here;
+    # Two or more complete bound pairs: a definite multiple integral. Checked once here;
     # a malformed list keeps the single-integral error unless differentials or 'wrt' make it multiple.
     checked = _check_definite_multiple(head, clauses, limits, 2)
-    if checked:
-        raise MathSyntaxError(_NOT_SUPPORTED)
+    if checked is not None and checked.error is None:
+        return _definite_multiple(checked, limits, None)
     if _is_multiple_integral(head, clauses):
-        return _multi_integrate(body, limits, None, bounds_checked=checked is not None)
+        return _multi_integrate(body, limits, None, checked)
     keywords = tuple(word for word, _ in clauses)
     if keywords not in {(), ("wrt",), ("from", "to"), ("from", "to", "wrt")}:
         raise MathSyntaxError("Use 'integrate <expr> [dx] [from <lower> to <upper>]' or '... wrt x'")
