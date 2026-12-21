@@ -15,10 +15,10 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from sympy import Integer, Symbol, cos, diff, exp, integrate, simplify, sin, sqrt
+from sympy import Integer, Symbol, cos, diff, exp, integrate, oo, pi, simplify, sin, sqrt
 
 from mathbridge.parser.commands import SafeCommand, parse_safe_command
-from mathbridge.parser.limits import DEFAULT_LIMITS, LimitExceededError, ParserLimits
+from mathbridge.parser.limits import DEFAULT_LIMITS, LimitExceededError, ParserLimits, UndefinedExpressionError
 from mathbridge.parser.tokenizer import AmbiguousNotationError, MathSyntaxError
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -29,11 +29,25 @@ def _multi(expr, *variables) -> SafeCommand:
     return SafeCommand("multi_integrate", expression=expr, variables=variables)
 
 
+def _definite(expr, *bounds) -> SafeCommand:
+    """Bounds as (variable, lower, upper), innermost first (definite integrals: step 4B-2)."""
+    return SafeCommand(
+        "multi_integrate", expression=expr, variables=tuple(b[0] for b in bounds),
+        multi_bounds=tuple((Integer(lo) if isinstance(lo, int) else lo, Integer(up) if isinstance(up, int) else up)
+                           for _, lo, up in bounds),
+    )
+
+
+_BOX = _definite(x * y, (x, 0, 1), (y, 0, 2))
+
+
 # ---------------------------------------------------------------------------
 # Correctness: command words, differentials, 'wrt' lists, written order kept
 # ---------------------------------------------------------------------------
 
 CASES = {
+    # definite with a command word (rejected as not supported yet before step 4B-2)
+    "double integrate x*y from x = 0 to 1, y = 0 to 2": _BOX,
     # command words
     "double integrate x*y dx dy": _multi(x * y, x, y),
     "double integral x*y dx dy": _multi(x * y, x, y),
@@ -160,11 +174,10 @@ REJECTED = {
     # variables given twice
     "double integrate x*y dx dy wrt x, y": (AmbiguousNotationError, "once"),
     "integrate x*y dx dy wrt x": (AmbiguousNotationError, "once"),
-    # definite multiple integrals come in the next step
-    "double integrate x*y dx dy from 0 to 1": (MathSyntaxError, "not supported yet"),
-    "integrate x*y from 0 to 1 dx dy": (MathSyntaxError, "not supported yet"),
-    "double integrate x*y from x = 0 to 1, y = 0 to 2": (MathSyntaxError, "not supported yet"),
-    "integrate x*y wrt x, y from 0 to 1": (MathSyntaxError, "not supported yet"),
+    # definite: one bound pair for two variables
+    "double integrate x*y dx dy from 0 to 1": (MathSyntaxError, "exactly 2 bound pairs, got 1"),
+    "integrate x*y from 0 to 1 dx dy": (MathSyntaxError, "1 bound pair but 2 integration variables"),
+    "integrate x*y wrt x, y from 0 to 1": (MathSyntaxError, "1 bound pair but 2 integration variables"),
     # other clauses, equations, missing integrand
     "double integrate x*y dx dy as x -> 0": (MathSyntaxError, "double integrate"),
     "double integrate x*y = 5 dx dy": (MathSyntaxError, "="),
@@ -183,31 +196,38 @@ def test_rejected(text: str) -> None:
         parse_safe_command(text)
 
 
-# Plain 'integrate' with several bound pairs is an attempted definite multiple integral: it gets the
-# same "not supported yet" error as 'double integrate ... from ...' (not the single-integral usage hint).
-PLAIN_BOUND_LISTS = [
-    "integrate x*y from x = 0 to 1, y = 0 to 2",
-    "integrate x*y from 0 to 1, 0 to 2",
-    "integrate x*y from x = 0 to 1 and y = 0 to 2",
-    "integrate x*y from x = 0 to 1 AND y = 0 to 2",
-    "integral of x*y*z from x = 0 to 1, y = 0 to 2, z = 0 to 3",
-    "INT x*y from x = 0 to y, y = 0 to 1",
-    "integrate x*y from x = 0 to 1, y = 0 to 2 dx dy",
-    "integrate x*y from x = 0 to 1, y = 0 to 2 wrt x, y",
-    "integrate x*y from x = -1 to max(1, 2), y = 0 to 2",
-    "integrate x*y from x = 0 to 1,y = 0 to 2",
-    "integrate x*y from 0 to 1, y+1 to 2",  # plain lower bound that is an expression, not a bare name
-    "integrate x*y from theta = 0 to pi, r = 0 to 1",
-    "integrate x*y from x = 0 to 1, 0 to 2",  # complete pairs; mixing is decided in step 4B-2
-    "integrate x*y\tfrom x = 0 to 1 ,\ty = 0 to 2",
-]
+# Plain 'integrate' with several bound pairs is a definite multiple integral, as with 'double integrate
+# ... from ...' (before step 4B-2 all of these were "not supported yet"). Strings are error messages.
+_SAY_WHICH = "Say which variable each bound belongs to"
+_MIXED = "Name every bound or none"
+PLAIN_BOUND_LISTS = {
+    "integrate x*y from x = 0 to 1, y = 0 to 2": _BOX,
+    "integrate x*y from 0 to 1, 0 to 2": _SAY_WHICH,
+    "integrate x*y from x = 0 to 1 and y = 0 to 2": _BOX,
+    "integrate x*y from x = 0 to 1 AND y = 0 to 2": _BOX,
+    "integral of x*y*z from x = 0 to 1, y = 0 to 2, z = 0 to 3":
+        _definite(x * y * z, (x, 0, 1), (y, 0, 2), (z, 0, 3)),
+    "INT x*y from x = 0 to y, y = 0 to 1": _definite(x * y, (x, 0, y), (y, 0, 1)),
+    "integrate x*y from x = 0 to 1, y = 0 to 2 dx dy": _BOX,
+    "integrate x*y from x = 0 to 1, y = 0 to 2 wrt x, y": _BOX,
+    "integrate x*y from x = -1 to max(1, 2), y = 0 to 2": _definite(x * y, (x, -1, 2), (y, 0, 2)),
+    "integrate x*y from x = 0 to 1,y = 0 to 2": _BOX,
+    "integrate x*y from 0 to 1, y+1 to 2": _SAY_WHICH,  # plain lower bound that is an expression, not a bare name
+    "integrate x*y from theta = 0 to pi, r = 0 to 1": _definite(x * y, (theta, 0, pi), (r, 0, 1)),
+    "integrate x*y from x = 0 to 1, 0 to 2": _MIXED,  # complete pairs, but only one is named
+    "integrate x*y\tfrom x = 0 to 1 ,\ty = 0 to 2": _BOX,
+}
 
 
-@pytest.mark.parametrize("text", PLAIN_BOUND_LISTS)
-def test_plain_command_bound_lists_not_supported_yet(text: str) -> None:
-    with pytest.raises(MathSyntaxError) as info:
+@pytest.mark.parametrize("text", list(PLAIN_BOUND_LISTS))
+def test_plain_command_bound_lists(text: str) -> None:
+    expected = PLAIN_BOUND_LISTS[text]
+    if isinstance(expected, SafeCommand):
+        assert parse_safe_command(text) == expected
+        return
+    with pytest.raises(AmbiguousNotationError) as info:
         parse_safe_command(text)
-    assert str(info.value) == "Definite multiple integrals (with 'from ... to ...') are not supported yet"
+    assert str(info.value).startswith(expected)
 
 
 # Single definite integrals and their existing errors are unchanged by the bound-list check.
@@ -269,34 +289,36 @@ def test_other_definite_errors_unchanged(text: str, message: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Bound-list classification matrix (reviewed rows A-I). A plain integral is an attempted definite
-# multiple integral (NS) only if it has two or more complete bound pairs whose names follow the
-# variable rules and whose bounds pass the safe grammar (syntax only, never evaluated). Anything else
+# Bound-list classification matrix (reviewed rows A-I). A plain integral is a definite multiple
+# integral (an exact result, or its own PE error) only if it has two or more complete bound pairs whose
+# names follow the variable rules and whose bounds pass the safe grammar. Anything else
 # keeps its single-integral error: the usage hint (SU) or the specific parse error (PE).
 # ---------------------------------------------------------------------------
 
-NOT_SUPPORTED = "Definite multiple integrals (with 'from ... to ...') are not supported yet"
+_ONE_FOR_TWO = "2 bound pairs but 1 integration variable"
+_BARE_Y = "A bare variable as a lower bound is ambiguous; write 'y = <lower> to <upper>'"
+_SELF_X = "PE:The bounds of x must not contain x"
 _I = "integrate x*y "
 MATRIX = {
     # A: complete multiple-bound attempts
-    "A1 named pairs": (_I + "from x = 0 to 1, y = 0 to 2", "NS"),
-    "A2 plain pairs": (_I + "from 0 to 1, 0 to 2", "NS"),
-    "A3 'and' separator": (_I + "from x = 0 to 1 and y = 0 to 2", "NS"),
-    "A3 'AND' separator": (_I + "from x = 0 to 1 AND y = 0 to 2", "NS"),
-    "A4 three pairs": (_I + "from x = 0 to 1, y = 0 to 2, z = 0 to 3", "NS"),
-    "A5 dependent bounds": (_I + "from x = 0 to y, y = 0 to 1", "NS"),
-    "A6 expression lower": (_I + "from 0 to 1, y+1 to 2", "NS"),
-    "A6 bracketed name lower": (_I + "from 0 to 1, (y) to 2", "NS"),
-    "A7 mixed named/plain": (_I + "from x = 0 to 1, 0 to 2", "NS"),  # mixing is decided in 4B-2
-    "A8 longer names": (_I + "from theta = 0 to pi, r = 0 to 1", "NS"),
-    "A8 indexed names": (_I + "from x1 = 0 to 1, x_2 = 0 to 2", "NS"),
-    "A9 duplicate name": (_I + "from x = 0 to 1, x = 0 to 2", "NS"),  # rejected in 4B-2
-    "A10 undefined value": (_I + "from x = 1/0 to 1, y = 0 to 2", "NS"),  # syntax only, not evaluated
+    "A1 named pairs": (_I + "from x = 0 to 1, y = 0 to 2", _BOX),
+    "A2 plain pairs": (_I + "from 0 to 1, 0 to 2", "PE:" + _SAY_WHICH),
+    "A3 'and' separator": (_I + "from x = 0 to 1 and y = 0 to 2", _BOX),
+    "A3 'AND' separator": (_I + "from x = 0 to 1 AND y = 0 to 2", _BOX),
+    "A4 three pairs": (_I + "from x = 0 to 1, y = 0 to 2, z = 0 to 3", _definite(x * y, (x, 0, 1), (y, 0, 2), (z, 0, 3))),
+    "A5 dependent bounds": (_I + "from x = 0 to y, y = 0 to 1", _definite(x * y, (x, 0, y), (y, 0, 1))),
+    "A6 expression lower": (_I + "from 0 to 1, y+1 to 2", "PE:" + _SAY_WHICH),
+    "A6 bracketed name lower": (_I + "from 0 to 1, (y) to 2", "PE:" + _SAY_WHICH),
+    "A7 mixed named/plain": (_I + "from x = 0 to 1, 0 to 2", "PE:" + _MIXED),
+    "A8 longer names": (_I + "from theta = 0 to pi, r = 0 to 1", _definite(x * y, (theta, 0, pi), (r, 0, 1))),
+    "A8 indexed names": (_I + "from x1 = 0 to 1, x_2 = 0 to 2", _definite(x * y, (Symbol("x1"), 0, 1), (Symbol("x_2"), 0, 2))),
+    "A9 duplicate name": (_I + "from x = 0 to 1, x = 0 to 2", "PE:Each integration variable may appear only once"),
+    "A10 undefined value": (_I + "from x = 1/0 to 1, y = 0 to 2", "UNDEFINED"),
     "A10 huge value": (_I + "from x = 9^9^9 to 1, y = 0 to 2", "LIMIT:max_exponent"),  # static guard, not evaluated
-    "A10 infinite bounds": (_I + "from x = -oo to oo, y = 0 to 2", "NS"),
+    "A10 infinite bounds": (_I + "from x = -oo to oo, y = 0 to 2", _definite(x * y, (x, -oo, oo), (y, 0, 2))),
     "A11 seven pairs": (_I + "from " + ", ".join(f"{n} = 0 to 1" for n in "abcfghk"), "LIMIT:max_integral_order"),
-    "A constant lower": ("integrate x from 0 to 1, pi to 2", "NS"),  # pi is not a bare variable
-    "A constant e lower": ("integrate x from e to 3, 0 to 2", "NS"),
+    "A constant lower": ("integrate x from 0 to 1, pi to 2", "PE:" + _SAY_WHICH),  # pi is not a bare variable
+    "A constant e lower": ("integrate x from e to 3, 0 to 2", "PE:" + _SAY_WHICH),
     # B: missing pair components
     "B1 bare name lower (Codex)": ("integrate x from 0 to 1, y to 2", "SU"),
     "B2 bare name after named": ("integrate x*y from x = 0 to 1, y to 2", "SU"),
@@ -355,30 +377,30 @@ MATRIX = {
     "G5 unclosed bracket": ("integrate x from 0 to (1, 0 to 2", "PE:Unclosed '('"),
     "G5 unmatched bracket": ("integrate x from 0 to 1, (0)) to 2", "PE:Unmatched ')'"),
     # H: commas and 'and' inside brackets
-    "H1 comma in upper function": (_I + "from x = -1 to max(1, 2), y = 0 to 2", "NS"),
-    "H2 comma in lower function": (_I + "from x = max(0, 1) to 2, y = 0 to 1", "NS"),
-    "H3 nested function commas": (_I + "from x = 0 to max(1, min(2, 3)), y = 0 to 2", "NS"),
+    "H1 comma in upper function": (_I + "from x = -1 to max(1, 2), y = 0 to 2", _definite(x * y, (x, -1, 2), (y, 0, 2))),
+    "H2 comma in lower function": (_I + "from x = max(0, 1) to 2, y = 0 to 1", _definite(x * y, (x, 1, 2), (y, 0, 1))),
+    "H3 nested function commas": (_I + "from x = 0 to max(1, min(2, 3)), y = 0 to 2", _definite(x * y, (x, 0, 2), (y, 0, 2))),
     "H 'and' inside brackets": ("integrate x from 0 to (1 and 2), 0 to 3", "SU"),  # 'and' is not maths
     # I: optional differentials and 'wrt'
-    "I1 trailing dx dy": (_I + "from x = 0 to 1, y = 0 to 2 dx dy", "NS"),
-    "I2 trailing wrt": (_I + "from x = 0 to 1, y = 0 to 2 wrt x, y", "NS"),
-    "I2 'with respect to'": (_I + "from x = 0 to 1, y = 0 to 2 with respect to x, y", "NS"),
-    "I3 one differential": (_I + "from x = 0 to 1, y = 0 to 2 dx", "NS"),
-    "I4 differentials and wrt": (_I + "from x = 0 to 1, y = 0 to 2 dx dy wrt x, y", "NS"),  # via the wrt list
-    "I5 malformed + wrt list": ("integrate x from 0 to 1, y to 2 wrt x, y", "NS"),  # via the wrt list (as 4b082ed)
-    "I6 differentials as upper": ("integrate x from x = 0 to 1, y = 0 to dx dy", "NS"),  # via 2 differentials (as 4b082ed)
-    "I7 command word": ("double integrate x from 0 to 1, y to 2", "NS"),  # command word: no classification
-    "I8 single wrt after list": (_I + "from x = 0 to 1, y = 0 to 2 wrt x", "NS"),
-    "I9 differentials before bounds": (_I + "dx dy from x = 0 to 1, y = 0 to 2", "NS"),
-    "I9 one differential before bounds": (_I + "dx from x = 0 to 1, y = 0 to 2", "NS"),
+    "I1 trailing dx dy": (_I + "from x = 0 to 1, y = 0 to 2 dx dy", _BOX),
+    "I2 trailing wrt": (_I + "from x = 0 to 1, y = 0 to 2 wrt x, y", _BOX),
+    "I2 'with respect to'": (_I + "from x = 0 to 1, y = 0 to 2 with respect to x, y", _BOX),
+    "I3 one differential": (_I + "from x = 0 to 1, y = 0 to 2 dx", "PE:" + _ONE_FOR_TWO),
+    "I4 differentials and wrt": (_I + "from x = 0 to 1, y = 0 to 2 dx dy wrt x, y", "PE:'dx' looks like a differential"),
+    "I5 malformed + wrt list": ("integrate x from 0 to 1, y to 2 wrt x, y", "PE:" + _BARE_Y),
+    "I6 differentials as upper": ("integrate x from x = 0 to 1, y = 0 to dx dy", "PE:The upper bound is missing"),
+    "I7 command word": ("double integrate x from 0 to 1, y to 2", "PE:" + _BARE_Y),
+    "I8 single wrt after list": (_I + "from x = 0 to 1, y = 0 to 2 wrt x", "PE:" + _ONE_FOR_TWO),
+    "I9 differentials before bounds": (_I + "dx dy from x = 0 to 1, y = 0 to 2", _BOX),
+    "I9 one differential before bounds": (_I + "dx from x = 0 to 1, y = 0 to 2", "PE:" + _ONE_FOR_TWO),
     # J: the integrand is syntax-checked too (never built or evaluated)
     "J1 malformed integrand": ("integrate x+ from x = 0 to 1, y = 0 to 2", "SU"),
     "J2 payload integrand": ("integrate __import__ from x = 0 to 1, y = 0 to 2", "SU"),
     "J3 equation integrand": ("integrate x = 1 from x = 0 to 1, y = 0 to 2", "SU"),
-    "J4 malformed integrand + 2 differentials": ("integrate x+ dx dy from x = 0 to 1, y = 0 to 2", "NS"),  # via differentials (as 4b082ed)
-    "J5 undefined integrand": ("integrate 1/0 from x = 0 to 1, y = 0 to 2", "NS"),  # syntax only
-    # existing tokenizer rule: short words split into variables, so 'ydx' is y*d*x (valid syntax)
-    "J6 glued letters integrand": ("integrate x*ydx from x = 0 to 1, y = 0 to 2", "NS"),
+    "J4 malformed integrand + 2 differentials": ("integrate x+ dx dy from x = 0 to 1, y = 0 to 2", "PE:The expression ended unexpectedly"),
+    "J5 undefined integrand": ("integrate 1/0 from x = 0 to 1, y = 0 to 2", "UNDEFINED"),
+    # existing tokenizer rule: short words split into variables, so 'ydx' would be y*d*x: rejected here
+    "J6 glued letters integrand": ("integrate x*ydx from x = 0 to 1, y = 0 to 2", "PE:'dx' looks like a differential"),
     "J6 differential-only integrand": ("integrate dx from x = 0 to 1, y = 0 to 2", "SU"),
 }
 
@@ -388,10 +410,10 @@ def _outcome(text: str) -> str:
         parse_safe_command(text)
     except LimitExceededError as exc:
         return "LIMIT:" + exc.limit_name
+    except UndefinedExpressionError:
+        return "UNDEFINED"
     except MathSyntaxError as exc:
         message = str(exc)
-        if message == NOT_SUPPORTED:
-            return "NS"
         if message == SINGLE_USAGE:
             return "SU"
         return "PE:" + message
@@ -401,6 +423,9 @@ def _outcome(text: str) -> str:
 @pytest.mark.parametrize("case", list(MATRIX))
 def test_bound_list_matrix(case: str) -> None:
     text, expected = MATRIX[case]
+    if isinstance(expected, SafeCommand):
+        assert parse_safe_command(text) == expected
+        return
     outcome = _outcome(text)
     if expected.startswith("PE:"):
         assert outcome.startswith(expected), (text, outcome)
@@ -462,17 +487,17 @@ def test_bound_list_shares_one_token_budget() -> None:
     limit = DEFAULT_LIMITS.max_tokens  # 300
     # integrand z (1) + x (1) + lower (147) + 1 (1) + y (1) + 0 (1) + upper (147) = 299 tokens
     lower, upper = _sum_of_x(147), _sum_of_x(147)
-    assert _outcome(f"integrate z from x = {lower} to 1, y = 0 to {upper}") == "NS"
-    # '-1' adds one token: exactly 300 is accepted
+    assert _outcome(f"integrate z from x = {lower} to 1, y = 0 to {upper}") == _SELF_X
+    # '-1' adds one token: exactly 300 is within the budget (the error is about x, not the limit;
+    # accepted inputs at exactly 300 tokens: test_parser_definite_multi_integral.py)
     assert 1 + 1 + 147 + 2 + 1 + 1 + 147 == limit
-    assert _outcome(f"integrate z from x = {lower} to -1, y = 0 to {upper}") == "NS"
+    assert _outcome(f"integrate z from x = {lower} to -1, y = 0 to {upper}") == _SELF_X
     # '--1' adds another: 301 is rejected, though every single part fits
     assert _outcome(f"integrate z from x = {lower} to --1, y = 0 to {upper}") == "LIMIT:max_tokens"
     # the integrand shares the same budget
     assert _outcome(f"integrate z+z from x = {lower} to -1, y = 0 to {upper}") == "LIMIT:max_tokens"
     small = ParserLimits(max_tokens=7)  # z, x, 0, 1, y, 0, 2 = 7 tokens
-    with pytest.raises(MathSyntaxError, match="not supported yet"):
-        parse_safe_command("integrate z from x = 0 to 1, y = 0 to 2", small)
+    assert parse_safe_command("integrate z from x = 0 to 1, y = 0 to 2", small) == _definite(z, (x, 0, 1), (y, 0, 2))
     with pytest.raises(LimitExceededError):
         parse_safe_command("integrate z from x = 0 to 1, y = 0 to -2", small)
 
@@ -486,7 +511,7 @@ def test_bound_list_classification_never_builds_or_evaluates(monkeypatch) -> Non
     monkeypatch.setattr(commands, "parse_safe_expression", forbidden)
     monkeypatch.setattr(builder, "build", forbidden)
     for text in (_I + "from x = 1/0 to 1, y = 0 to 2", "integrate 1/0 from x = 2^100 to oo, y = 0^-1 to 2"):
-        assert _outcome(text) == "NS"
+        assert _outcome(text) == "UNDEFINED"
     for text in ("integrate 9^9^9 from x = 0 to 1, y = 0 to 2", _I + "from x = (2^100)^100 to 1, y = 0 to 2"):
         assert _outcome(text).startswith("LIMIT:")  # static guards reject without building
 
@@ -517,7 +542,7 @@ def test_bound_list_adversarial_inputs_are_fast() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Resource limits for unsupported definite multiple integrals (Codex findings 1-3), on every route:
+# Resource limits for definite multiple integrals (Codex findings 1-3), on every route:
 # plain bound list, plain single pair + differentials/'wrt', command words, leading 'wrt'.
 # ---------------------------------------------------------------------------
 
@@ -529,16 +554,17 @@ def _budget_base(lower_tokens: int = 147, upper_tokens: int = 145) -> tuple[str,
 _BOUNDS_298 = "from x = {L} to -1, y = 0 to {U}"
 BUDGET_CASES = {
     # (template, expected): every explicit variable costs one token in the same budget
-    "trailing dx: 299": ("integrate z " + _BOUNDS_298 + " dx", "NS"),
-    "trailing dx dy: 300": ("integrate z " + _BOUNDS_298 + " dx dy", "NS"),
+    # within the budget, the structure is checked next (x is in its own bounds: _SELF_X)
+    "trailing dx: 299": ("integrate z " + _BOUNDS_298 + " dx", "PE:" + _ONE_FOR_TWO + "; give one '<lower> to <upper>' pair per variable"),
+    "trailing dx dy: 300": ("integrate z " + _BOUNDS_298 + " dx dy", _SELF_X),
     "trailing dx dy dz: 301": ("integrate z " + _BOUNDS_298 + " dx dy dz", "LIMIT:max_tokens"),
-    "trailing wrt x, y: 300": ("integrate z " + _BOUNDS_298 + " wrt x, y", "NS"),
+    "trailing wrt x, y: 300": ("integrate z " + _BOUNDS_298 + " wrt x, y", _SELF_X),
     "trailing wrt x, y, z: 301": ("integrate z " + _BOUNDS_298 + " wrt x, y, z", "LIMIT:max_tokens"),
-    "head dx dy: 300": ("integrate z dx dy " + _BOUNDS_298, "NS"),
+    "head dx dy: 300": ("integrate z dx dy " + _BOUNDS_298, _SELF_X),
     "head dx dy dz: 301": ("integrate z dx dy dz " + _BOUNDS_298, "LIMIT:max_tokens"),
-    "command double dx dy: 300": ("double integrate z " + _BOUNDS_298 + " dx dy", "NS"),
+    "command double dx dy: 300": ("double integrate z " + _BOUNDS_298 + " dx dy", _SELF_X),
     "command triple dx dy dz: 301": ("triple integrate z " + _BOUNDS_298 + " dx dy dz", "LIMIT:max_tokens"),
-    "command leading wrt x, y: 300": ("double integrate z wrt x, y " + _BOUNDS_298, "NS"),
+    "command leading wrt x, y: 300": ("double integrate z wrt x, y " + _BOUNDS_298, _SELF_X),
     "command leading wrt x, y, z: 301": ("triple integrate z wrt x, y, z " + _BOUNDS_298, "LIMIT:max_tokens"),
     "larger integrand: 301": ("integrate z+z " + _BOUNDS_298 + " dx", "LIMIT:max_tokens"),
 }
@@ -552,11 +578,11 @@ def test_budget_covers_every_part_on_every_route(case: str) -> None:
 
 
 @pytest.mark.parametrize("text, expected", [
-    ("integrate z from x = 0 to 1, y = 0 to 2 dx dy", "NS"),  # 7 + 2 = 9 tokens
+    ("integrate z from x = 0 to 1, y = 0 to 2 dx dy", "OK"),  # 7 + 2 = 9 tokens
     ("integrate z from x = 0 to 1, y = 0 to 2 dx dy dz", "LIMIT:max_tokens"),  # 10
-    ("integrate z from x = 0 to 1, y = 0 to 2 wrt x, y", "NS"),
+    ("integrate z from x = 0 to 1, y = 0 to 2 wrt x, y", "OK"),
     ("double integrate z wrt x, y from x = 0 to 1, y = 0 to -2", "LIMIT:max_tokens"),
-    ("integrate z dx dy from 0 to 1", "NS"),  # one pair + 2 differentials: 5 tokens
+    ("integrate z dx dy from 0 to 1", "PE:1 bound pair but 2 integration variables"),  # one pair + 2 differentials: 5 tokens
 ])
 def test_budget_with_custom_limit(text: str, expected: str) -> None:
     small = ParserLimits(max_tokens=9)
@@ -566,8 +592,8 @@ def test_budget_with_custom_limit(text: str, expected: str) -> None:
     except LimitExceededError as exc:
         outcome = "LIMIT:" + exc.limit_name
     except MathSyntaxError as exc:
-        outcome = "NS" if str(exc) == NOT_SUPPORTED else "PE:" + str(exc)
-    assert outcome == expected
+        outcome = "PE:" + str(exc)
+    assert outcome.startswith(expected) if expected.startswith("PE:") else outcome == expected
 
 
 _DEEP = "(" * 35 + "1" + ")" * 35  # deeper than max_depth (30)
@@ -610,23 +636,23 @@ def _pairs(count: int) -> str:
 
 ORDER_CASES = {
     # (text, limits or None, expected)
-    "6 pairs (default)": (f"integrate x {'from ' + _pairs(6)}", None, "NS"),
+    "6 pairs (default)": (f"integrate x {'from ' + _pairs(6)}", None, "OK"),
     "7 pairs (default)": (f"integrate x {'from ' + _pairs(7)}", None, "LIMIT:max_integral_order"),
-    "2 pairs, max 2": (f"integrate x {'from ' + _pairs(2)}", ParserLimits(max_integral_order=2), "NS"),
+    "2 pairs, max 2": (f"integrate x {'from ' + _pairs(2)}", ParserLimits(max_integral_order=2), "OK"),
     "3 pairs, max 2": (f"integrate x {'from ' + _pairs(3)}", ParserLimits(max_integral_order=2), "LIMIT:max_integral_order"),
-    "8 pairs, max 8": (f"integrate x {'from ' + _pairs(8)}", ParserLimits(max_integral_order=8), "NS"),
+    "8 pairs, max 8": (f"integrate x {'from ' + _pairs(8)}", ParserLimits(max_integral_order=8), "OK"),
     "9 pairs, max 8": (f"integrate x {'from ' + _pairs(9)}", ParserLimits(max_integral_order=8), "LIMIT:max_integral_order"),
     "command multiple, 7 pairs": (f"multiple integrate x {'from ' + _pairs(7)}", None, "LIMIT:max_integral_order"),
     "command double, 3 pairs, max 2": (f"double integrate x {'from ' + _pairs(3)}", ParserLimits(max_integral_order=2), "LIMIT:max_integral_order"),
     "command triple, max 2": ("triple integrate x from 0 to 1", ParserLimits(max_integral_order=2), "LIMIT:max_integral_order"),
     "7 trailing differentials": ("integrate x from 0 to 1, 0 to 2 dx dy dz dw du dv dt", None, "LIMIT:max_integral_order"),
-    "6 trailing differentials": ("integrate x from 0 to 1, 0 to 2 dx dy dz dw du dv", None, "NS"),
+    "6 trailing differentials": ("integrate x from 0 to 1, 0 to 2 dx dy dz dw du dv", None, "PE:2 bound pairs but 6 integration variables"),
     "7 head differentials": ("integrate x dx dy dz dw du dv dt from 0 to 1, 0 to 2", None, "LIMIT:max_integral_order"),
     "7 trailing wrt names": ("integrate x from 0 to 1, 0 to 2 wrt a, b, c, f, g, h, k", None, "LIMIT:max_integral_order"),
     "7 leading wrt names": ("integrate x wrt a, b, c, f, g, h, k from 0 to 1", None, "LIMIT:max_integral_order"),
     "single pair + 7 differentials": ("integrate x dx dy dz dw du dv dt from 0 to 1", None, "LIMIT:max_integral_order"),
     "3 differentials, max 2": ("integrate x from 0 to 1, 0 to 2 dx dy dz", ParserLimits(max_integral_order=2), "LIMIT:max_integral_order"),
-    "dx dy and wrt x, y, max 2": ("integrate x dx dy from 0 to 1, 0 to 2 wrt x, y", ParserLimits(max_integral_order=2), "NS"),
+    "dx dy and wrt x, y, max 2": ("integrate x dx dy from 0 to 1, 0 to 2 wrt x, y", ParserLimits(max_integral_order=2), "PE:Give the variables once"),
     # checked before any part is parsed: an oversized or malformed part does not hide the order error
     "7 pairs with 9^9^9": ("integrate x from " + _pairs(6) + ", n = 0 to 9^9^9", None, "LIMIT:max_integral_order"),
     "7 pairs with malformed part": ("integrate x from " + _pairs(6) + ", n = 0 to y+", None, "LIMIT:max_integral_order"),
@@ -643,22 +669,24 @@ def test_order_limit_on_bounds_and_explicit_variables(case: str) -> None:
     except LimitExceededError as exc:
         outcome = "LIMIT:" + exc.limit_name
     except MathSyntaxError as exc:
-        outcome = "NS" if str(exc) == NOT_SUPPORTED else "PE:" + str(exc)
-    assert outcome == expected, (text, outcome)
+        outcome = "PE:" + str(exc)
+    matches = outcome.startswith(expected) if expected.startswith("PE:") else outcome == expected
+    assert matches, (text, outcome)
 
 
 _STATIC = _I + "from x = 0 to {}, y = 0 to 2"
 STATIC_CASES = {
-    # below / at / above the default limits (exponent 100, result 1000 digits)
-    "2^99": (_STATIC.format("2^99"), None, "NS"),
-    "2^100 (at exponent limit)": (_STATIC.format("2^100"), None, "NS"),
+    # below / at / above the default limits (exponent 100, result 1000 digits); BUILD: every static
+    # check passed and the first expression is about to be built
+    "2^99": (_STATIC.format("2^99"), None, "BUILD"),
+    "2^100 (at exponent limit)": (_STATIC.format("2^100"), None, "BUILD"),
     "2^101": (_STATIC.format("2^101"), None, "LIMIT:max_exponent"),
     "2^-101": (_STATIC.format("2^-101"), None, "LIMIT:max_exponent"),
     "x^101 (symbolic base)": (_STATIC.format("x^101"), None, "LIMIT:max_exponent"),
     "2^(2^7)": (_STATIC.format("2^(2^7)"), None, "LIMIT:max_exponent"),
     "10^999": (_STATIC.format("10^999"), None, "LIMIT:max_exponent"),
     "9^9^9": (_STATIC.format("9^9^9"), None, "LIMIT:max_exponent"),
-    "(10^99)^10 (990 digits)": (_STATIC.format("(10^99)^10"), None, "NS"),
+    "(10^99)^10 (990 digits)": (_STATIC.format("(10^99)^10"), None, "BUILD"),
     "(10^99)^11 (1089 digits)": (_STATIC.format("(10^99)^11"), None, "LIMIT:max_result_digits"),
     "(2^100)^100": (_STATIC.format("(2^100)^100"), None, "LIMIT:max_result_digits"),
     "exp(exp(100.0))": (_STATIC.format("exp(exp(100.0))"), None, "LIMIT:max_result_digits"),
@@ -666,10 +694,10 @@ STATIC_CASES = {
     "1e999999999": (_STATIC.format("1e999999999"), None, "LIMIT:max_result_digits"),
     "((1 + 1/7^100)^100)^100": (_STATIC.format("((1 + 1/7^100)^100)^100"), None, "LIMIT:max_result_digits"),
     # custom limits
-    "2^10, max exponent 10": (_STATIC.format("2^10"), ParserLimits(max_exponent=10), "NS"),
+    "2^10, max exponent 10": (_STATIC.format("2^10"), ParserLimits(max_exponent=10), "BUILD"),
     "2^11, max exponent 10": (_STATIC.format("2^11"), ParserLimits(max_exponent=10), "LIMIT:max_exponent"),
     "10^20, max result 20": (_STATIC.format("10^20"), ParserLimits(max_result_digits=20), "LIMIT:max_result_digits"),
-    "10^19, max result 20": (_STATIC.format("10^19"), ParserLimits(max_result_digits=20), "NS"),
+    "10^19, max result 20": (_STATIC.format("10^19"), ParserLimits(max_result_digits=20), "BUILD"),
     # every part and route
     "integrand 2^101": ("integrate 2^101*x from x = 0 to 1, y = 0 to 2", None, "LIMIT:max_exponent"),
     "named lower 2^101": (_I + "from x = 2^101 to 1, y = 0 to 2", None, "LIMIT:max_exponent"),
@@ -677,10 +705,10 @@ STATIC_CASES = {
     "command word 2^101": ("double integrate x*y from x = 0 to 2^101, y = 0 to 2", None, "LIMIT:max_exponent"),
     "single pair + dx dy 2^101": ("integrate x*y dx dy from 0 to 2^101", None, "LIMIT:max_exponent"),
     "leading wrt 2^101": ("integrate x*y wrt x, y from 0 to 2^101", None, "LIMIT:max_exponent"),
-    # statically undefined values are syntax, not limits (approved: 1/0 does not block classification)
-    "1/0": (_STATIC.format("1/0"), None, "NS"),
-    "0^-1": (_STATIC.format("0^-1"), None, "NS"),
-    "(-1)!": (_STATIC.format("(-1)!"), None, "NS"),
+    # statically undefined values are reported before anything is built
+    "1/0": (_STATIC.format("1/0"), None, "UNDEFINED"),
+    "0^-1": (_STATIC.format("0^-1"), None, "UNDEFINED"),
+    "(-1)!": (_STATIC.format("(-1)!"), None, "UNDEFINED"),
 }
 
 
@@ -688,8 +716,11 @@ STATIC_CASES = {
 def test_static_guards_without_building(case: str, monkeypatch) -> None:
     from mathbridge.parser import builder, commands
 
+    class Build(Exception):
+        pass
+
     def forbidden(*_args, **_kwargs):
-        raise AssertionError("classification must not build or evaluate")
+        raise Build
 
     monkeypatch.setattr(commands, "parse_safe_expression", forbidden)
     monkeypatch.setattr(builder, "build", forbidden)
@@ -697,10 +728,14 @@ def test_static_guards_without_building(case: str, monkeypatch) -> None:
     try:
         parse_safe_command(text, limits) if limits is not None else parse_safe_command(text)
         outcome = "OK"
+    except Build:
+        outcome = "BUILD"
+    except UndefinedExpressionError:
+        outcome = "UNDEFINED"
     except LimitExceededError as exc:
         outcome = "LIMIT:" + exc.limit_name
     except MathSyntaxError as exc:
-        outcome = "NS" if str(exc) == NOT_SUPPORTED else "PE:" + str(exc)
+        outcome = "PE:" + str(exc)
     assert outcome == expected, (text, outcome)
 
 
