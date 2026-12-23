@@ -484,15 +484,35 @@ def test_payloads_rejected_without_building(text: str, monkeypatch) -> None:
         parse_safe_command(text)
 
 
-# LaTeX multiple integrals are step 4B-3: the wrapper must not reach the new commands.
+# LaTeX multiple integrals reach the new commands since step 4B-3.
+def test_latex_indefinite_double_integral() -> None:
+    command = parse_safe_latex(r"\iint x y \, dx \, dy").value
+    assert (command.operation, command.expression) == ("multi_integrate", x * y)
+    assert (command.variables, command.multi_bounds, command.bounds) == ((x, y), (), None)
+    # an antiderivative: x^2 y^2 / 4
+    result = command.expression
+    for variable in command.variables:
+        result = integrate(result, variable)
+    assert result == x**2 * y**2 / 4
+
+
+def test_latex_definite_double_integral() -> None:
+    command = parse_safe_latex(r"\int_{0}^{1} \int_{0}^{2} x y \, dx \, dy").value
+    assert (command.operation, command.expression) == ("multi_integrate", x * y)
+    assert (command.variables, command.multi_bounds) == ((x, y), ((0, 2), (0, 1)))  # inner dx: 0..2
+    result = command.expression
+    for variable, (lower, upper) in zip(command.variables, command.multi_bounds):
+        result = integrate(result, (variable, lower, upper))
+    assert result == 1  # (4/2) * (1/2)
+
+
+# A single integral sign cannot reach the multiple-integral commands.
 @pytest.mark.parametrize("latex", [
-    r"\iint x y \, dx \, dy",
-    r"\int_{0}^{1} \int_{0}^{2} x y \, dx \, dy",
     r"\int_{0}^{1} x y \, dx \, dy",
     r"\int_{0}^{1, 0 to 2} x y \, dx \, dy",
     r"\int_{x = 0}^{1, y = 0 to 2} x y",
 ])
-def test_latex_multiple_integrals_still_rejected(latex: str) -> None:
+def test_malformed_single_latex_integrals_are_rejected(latex: str) -> None:
     with pytest.raises(MathSyntaxError):
         parse_safe_latex(latex)
 
