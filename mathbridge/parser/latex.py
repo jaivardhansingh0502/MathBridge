@@ -14,6 +14,8 @@ few cases it silently drops or changes meaning (a lone integral bound, a supersc
 * allows only the LaTeX commands and environments the translator handles correctly;
 * rejects ambiguous or meaning-changing forms (``x^10``, ``\\int_0 f``, ``\\lim_{x\\to0}^{2}``,
   ``\\frac{d^2}{dx}``, ``\\partial``/``d/dx`` operators that are not at the start);
+* rejects forms the translator binds wrongly (``\\log_{10} x^{2}``, ``\\sqrt[3]{x}^{2}``,
+  ``\\ln\\sqrt[3]{x}``, ``\\sin{x}^{2}``) on every route, and repeated scripts (``x^{2}^{3}``);
 * braces single-token superscripts (``x^2`` -> ``x^{2}``), which is exactly LaTeX's meaning.
 
 After translation the output size is checked and the text goes to exactly one safe parser
@@ -68,6 +70,7 @@ _ALLOWED_COMMANDS = _SYMBOL_COMMANDS | frozenset({
 })
 _ENVIRONMENTS = frozenset({"matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "smallmatrix"})
 _SPACING_ESCAPES = frozenset(",;:!")
+_SPACING_COMMANDS = frozenset({"quad", "qquad", "displaystyle", "textstyle", "scriptstyle"})
 # Plain characters allowed outside commands ('&' only inside a matrix environment).
 _PLAIN = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 \t\n\r+-*/=()[]{}^_,.|'!&")
 _DELIMITERS = (("$$", "$$"), ("$", "$"), ("\\[", "\\]"), ("\\(", "\\)"))  # same order as the translator
@@ -94,6 +97,7 @@ _FUNCTION_RE = re.compile(
 )
 _INDEXED_ROOT_RE = re.compile(r"\\sqrt\s*\[[^\]]*\]")
 _LATEX_TOKEN_RE = re.compile(r"\\[A-Za-z]+|\S")
+_SCRIPT_AFTER_RE = re.compile(r" *[\^!]")
 _CLAUSE_WORDS = frozenset({"from", "to", "wrt", "with", "respect", "as", "at", "for", "and"})
 _MULTI_OUTPUT_RE = re.compile(r"(?:double|triple|multiple) integrate ")
 # Translator output that starts a command, and Leibniz notation that only the command/ODE layers read.
@@ -184,8 +188,13 @@ def _superscript(text: str, index: int, out: list[str]) -> int:
 
 
 def _normalize(text: str) -> str:
-    """Check characters, commands, environments and nesting; brace single-token superscripts."""
+    """Check characters, commands, environments and nesting; brace single-token superscripts.
+
+    Whitespace becomes plain spaces, as TeX reads it: the script readers then see '\\int\n_{0}^{1}' as
+    '\\int _{0}^{1}'. A script needs a visible base: after spacing ('\\int \\, ^{2}'), a new row, '&' or at the
+    start it attaches to nothing in TeX, and the translator would drop it, so it is rejected."""
     out: list[str] = []
+    based = False  # does the last visible item carry a script ('x', ')', '}', '\\int'; not '\\,' or '&')
     depth = braces = commands = 0
     environment: str | None = None
     environment_depth = 0  # '&' and '\\\\' only at the matrix's own level, never inside braces
@@ -206,11 +215,12 @@ def _normalize(text: str) -> str:
                         raise AmbiguousNotationError("Put a space after '\\\\' in a matrix", index)
                     out.append(text[index:index + 2])
                     index += 2
-                    row_has_content = False
+                    row_has_content = based = False
                     continue
                 if escape in _SPACING_ESCAPES:
                     out.append(text[index:index + 2])
                     index += 2
+                    based = False
                     continue
                 if escape == "\\":
                     raise MathSyntaxError("'\\\\' (new row) is only allowed inside a matrix, outside braces", index)
@@ -242,11 +252,23 @@ def _normalize(text: str) -> str:
                 row_has_content = True
             out.append(text[index:end])
             index = end
+            based = name not in _SPACING_COMMANDS
             continue
-        row_has_content = row_has_content or char not in " \t\n\r"
+        if char in " \t\n\r":
+            out.append(" ")
+            index += 1
+            continue
+        row_has_content = True
         if char in "^_":
+            if not based:
+                raise AmbiguousNotationError(
+                    f"'{char}' after spacing such as \\, or \\quad, a new row, '&' or at the start is ambiguous: it has"
+                    f" nothing before it and would be dropped; remove the spacing, e.g. \\int_{{0}}^{{1}} or x^{{2}}",
+                    index,
+                )
             index = _superscript(text, index, out)
             continue
+        based = char != "&"
         if char not in _PLAIN:
             shown = char if char.isprintable() and not char.isspace() else f"U+{ord(char):04X}"
             raise MathSyntaxError(f"Unsupported character '{shown}' in LaTeX", index)
@@ -269,6 +291,70 @@ def _normalize(text: str) -> str:
     if environment is not None:
         raise MathSyntaxError(f"Missing '\\end{{{environment}}}'")
     return "".join(out)
+
+
+def _check_repeated_scripts(text: str) -> None:
+    """Reject a second superscript or subscript on one base (x^{2}^{3}, x^2^3, x_{1}_{2}): LaTeX refuses
+    them ('Double superscript') and the translator would silently read x^(2^3). One of each, in either
+    order (x_{1}^{2}, x^{2}_{1}), and grouped powers ({x^{2}}^{3}) are fine. Scripts on integral signs are
+    left to the integral readers, which give their own errors. Runs on normalized text, where every
+    superscript is braced and a subscript is braced, one character or one command. Linear time."""
+    untracked = "#"  # 'used' on an integral sign
+    used = ""  # the scripts already attached to the base just before text[index]
+    outer: list[str | None] = []  # per open '{': the enclosing 'used' if it is a script's group, else None
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char in " \t\n\r":
+            index += 1
+            continue
+        if char in "^_":
+            if used != untracked and char in used:
+                if char == "^":
+                    raise AmbiguousNotationError(
+                        "Two superscripts on one base (x^{a}^{b}) are not valid LaTeX: write {x^{a}}^{b} for (x^a)^b,"
+                        " which multiplies the exponents (x^{a b} when x > 0), or x^{a^{b}} for nested"
+                        " exponentiation x^(a^b)",
+                        index,
+                    )
+                raise AmbiguousNotationError(
+                    "Two subscripts on one base (x_{a}_{b}) are not valid LaTeX; write one subscript, e.g. x_{12}",
+                    index,
+                )
+            if used != untracked:
+                used += char
+            index += 1
+            while index < len(text) and text[index] in " \t\n\r":
+                index += 1
+            if index < len(text) and text[index] == "{":
+                outer.append(used)
+                used = ""
+                index += 1
+            elif index < len(text) and text[index] == "\\":
+                index += 1 + len(_command_at(text, index))
+            else:
+                index += 1
+            continue
+        if char == "\\":
+            name = _command_at(text, index)
+            spacing = name in _SPACING_COMMANDS or (
+                not name and text[index + 1:index + 2] in _SPACING_ESCAPES
+            )
+            if _INTEGRAL_RE.match(text, index):
+                used = untracked
+            elif not spacing:  # spacing shows nothing: 'x^{2}\,^{3}' still has two superscripts
+                used = ""
+            index += 1 + max(len(name), 1)
+            continue
+        if char == "{":
+            outer.append(None)
+            used = ""
+        elif char == "}":
+            enclosing = outer.pop() if outer else None
+            used = enclosing if enclosing is not None else ""  # a closed group is a new base: {x^{2}}^{3}
+        else:
+            used = ""
+        index += 1
 
 
 def _order(text: str | None) -> int:
@@ -316,11 +402,48 @@ class _MultipleIntegral:
     bounds: tuple[tuple[str, str], ...]  # LaTeX of (lower, upper); bounds[i] belongs to variables[i]
 
 
+def _bare_groups(text: str):
+    """Yield (start, end) of every '{...}' that only groups, as TeX reads it: not the argument of a script,
+    \\sqrt or \\frac. In '{\\sin x}^{2}' and '\\sin{x}' the braces are bare. Shared by the integral-part
+    check and the exponent-binding check. Linear."""
+    arguments = 0  # how many {...} the previous token still takes
+    groups: list[tuple[int, bool, int]] = []  # open braces: (start, bare, arguments still to come after it)
+    brackets: list[bool] = []  # open '[': is it the root index of \sqrt[n]{...}
+    previous = ""
+    for match in _LATEX_TOKEN_RE.finditer(text):
+        token = match.group()
+        if token == "{":
+            groups.append((match.start(), arguments == 0, max(arguments - 1, 0)))
+            arguments = 0
+        elif token == "}":
+            start, bare, arguments = groups.pop()
+            if bare:
+                yield start, match.end()
+        elif token == "[":
+            brackets.append(previous == "\\sqrt")
+            arguments = 0
+        elif token == "]":  # the radicand of \sqrt[n]{...} is an argument, not a grouping brace
+            arguments = int(brackets.pop()) if brackets else 0
+        elif token == "\\mathrm":  # \mathrm{d} prints like d: its braces group, like bare ones
+            continue
+        else:
+            arguments = 2 if _FRAC_RE.fullmatch(token) else int(token in ("^", "_", "\\sqrt"))
+        if token not in "{}":
+            previous = token
+
+
 def _check_exponent_binding(text: str, what: str) -> None:
     """Reject forms where the translator binds an exponent (or '!') to the wrong part. It writes
     \\sqrt[3]{x} as (x)^(1/3) and the braces of an argument as parentheses, so \\sqrt[3]{x}^2 would become
     x^(1/9), \\ln\\sqrt[3]{x} (ln x)^(1/3) and \\sin{x}^2 (sin x)^2; and it ends the argument of \\log_{b}
-    after one word: \\log_{10} x^2 would become (log x)^2. Parentheses are always clear."""
+    after one word: \\log_{10} x^2 would become (log x)^2. Parentheses are always clear.
+
+    Grouping policy. Parentheses are visible: f(x)^{2} = (f(x))^{2}, as usual. Braces print nothing; TeX
+    puts a script after '}' on the whole group, but the reader sees only the printed form, so a script after
+    braces is accepted only where both readings agree: {x^{2}}^{3} = (x^2)^3, \\frac{a}{b}^{2} = (a/b)^2,
+    {\\sqrt[3]{x}}^{2} = x^(2/3) (the radical's bar is visible). It is rejected where they differ: after the
+    argument of a function (\\sin{x}^{2}) or after bare braces holding a function ({\\sin x}^{2}, {\\ln x}^{2},
+    {\\log_{2} x}^{2}), which print like sin x^2 = sin(x^2)."""
 
     def ambiguous(form: str) -> AmbiguousNotationError:
         return AmbiguousNotationError(f"{form} in the {what} is ambiguous; put the argument or the whole term in parentheses")
@@ -328,6 +451,15 @@ def _check_exponent_binding(text: str, what: str) -> None:
     def after(index: int) -> str:
         return text[index:].lstrip(" ")
 
+    for start, end in _bare_groups(text):
+        inner = _FUNCTION_RE.search(text, start, end)
+        if inner and _SCRIPT_AFTER_RE.match(text, end):
+            name = inner.group()
+            raise AmbiguousNotationError(
+                f"An exponent or '!' after {{...}} holding {name} in the {what} is ambiguous (braces do not print:"
+                f" it reads as {name} x^{{2}}); write ({name} x)^{{2}} for a power of the function, or"
+                f" {name}(x^{{2}}) for the function of a power"
+            )
     for match in _INDEXED_ROOT_RE.finditer(text):
         group = _braced(text, match.end())
         if group and after(group[1]).startswith(("^", "!")):
@@ -356,7 +488,8 @@ def _check_exponent_binding(text: str, what: str) -> None:
             closes_abs = follows.startswith("|") and text.count("|", 0, index) % 2 == 1
             hidden = re.match(r"\}[} ]*[\^!]", follows)  # '{\log_{10} x}^2' looks like '\log_{10} x^2'
             if word is None or hidden or not (
-                not follows or follows[0] in "+-)]}," or closes_abs or re.match(r"\\(?:right|rvert)(?![A-Za-z])", follows)
+                not follows or follows[0] in "+-)]},=&" or closes_abs  # '=', '&', '\\\\', \\end: equation, matrix
+                or re.match(r"\\(?:right|rvert|end)(?![A-Za-z])|\\\\", follows)
             ):
                 raise ambiguous("The argument of \\log_{b}")
 
@@ -370,28 +503,14 @@ def _check_integral_part(text: str, what: str) -> None:
             f"'\\mathrm{{d}}' in the {what} looks like a differential; put all differentials at the end,"
             " or write a plain d for a variable"
         )
-    depth = arguments = 0  # arguments: how many {...} the last token still takes
-    groups: list[tuple[bool, int]] = []  # open braces: (is an argument, arguments still to come after it)
-    brackets: list[bool] = []  # open '[': is it the root index of \sqrt[n]{...}
+    bare = {index for start, end in _bare_groups(text) for index in (start, end - 1)}
+    depth = 0
     previous = before = ""
-    tokens = _LATEX_TOKEN_RE.findall(text)
-    for token, following in zip(tokens, tokens[1:] + [""]):
+    matches = list(_LATEX_TOKEN_RE.finditer(text))
+    for match, following in zip(matches, [later.group() for later in matches[1:]] + [""]):
+        token = match.group()
         depth += (token in "([{") - (token in ")]}")
-        visible = token != "\\mathrm"
-        if token == "{":
-            visible = arguments > 0
-            groups.append((visible, max(arguments - 1, 0)))
-            arguments = 0
-        elif token == "}":
-            visible, arguments = groups.pop()
-        elif token == "[":
-            brackets.append(previous == "\\sqrt")
-            arguments = 0
-        elif token == "]":  # the radicand of \sqrt[n]{...} is an argument, not a grouping brace
-            arguments = int(brackets.pop()) if brackets else 0
-        elif visible:
-            arguments = 2 if _FRAC_RE.fullmatch(token) else int(token in ("^", "_", "\\sqrt"))
-        if not visible:  # grouping braces and \mathrm do not show: 'y{d}x' looks like 'y dx'
+        if token == "\\mathrm" or match.start() in bare:  # neither shows: 'y{d}x' looks like 'y dx'
             continue
         if token == "=" or (token == "," and depth == 0):
             raise MathSyntaxError(f"'{token}' is not allowed in the {what}")
@@ -629,9 +748,16 @@ def parse_safe_latex(latex: str, limits: ParserLimits = DEFAULT_LIMITS) -> SafeL
     if not body:
         raise MathSyntaxError("Please enter a mathematical expression.")
     normalized = _normalize(body)
+    _check_repeated_scripts(normalized)
     integral = _read_multiple_integral(normalized, limits)
-    if integral is not None:
+    if integral is not None:  # its integrand is checked by _check_integral_part
         return _parse_multiple_integral(integral, limits)
+    # Every other route: the same guard, once. Spacing shows nothing ('\log_{2} x \, dx' ends the argument
+    # like a space does) and an integral's differential is not part of its integrand, as on the multiple route.
+    binding = _SPACING_RE.sub(" ", normalized)
+    if _INTEGRAL_RE.match(binding):
+        binding = _LAST_DIFFERENTIAL_RE.sub("", binding)
+    _check_exponent_binding(binding, "expression")
     expected = _check_structure(normalized)
 
     translated = _translate(normalized)
