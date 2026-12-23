@@ -20,6 +20,16 @@ After translation the output size is checked and the text goes to exactly one sa
 (matrix, command, ODE, equation or expression), chosen from the LaTeX structure. There is no
 fallback to the old parsers.
 
+Multiple integrals (``\\iint``, ``\\iiint``, ``\\iiiint``, repeated ``\\int``) are read from the LaTeX first
+(`_read_multiple_integral`): one differential per integral, bounds on every ``\\int`` or on none. LaTeX
+writes the outermost integral first and the innermost differential first; the translator leaves the
+order of definite ones to the command layer, so the written order is added (``wrt x, y``) and the
+command layer keeps or rejects it; this costs one token of the shared budget per variable. The
+cross-check translates each part again with the same translator: it detects changed structure, order,
+bounds and integrands, but not an error the translator makes identically both times (known ones are
+rejected by `_check_exponent_binding`). ``d\\theta`` (polar integrals), inner integrals in parentheses
+and ``\\frac{dx dy}{...}`` are not supported yet.
+
 Standalone: the application does not use this module yet (Task 02B-2, step 4).
 """
 
@@ -52,7 +62,7 @@ _SYMBOL_COMMANDS = frozenset({
 _ALLOWED_COMMANDS = _SYMBOL_COMMANDS | frozenset({
     "sin", "cos", "tan", "sec", "csc", "cot", "sinh", "cosh", "tanh", "ln", "log", "exp", "det",
     "arcsin", "arccos", "arctan", "cdot", "times", "div",
-    "frac", "dfrac", "tfrac", "sqrt", "int", "lim", "to", "rightarrow", "partial",
+    "frac", "dfrac", "tfrac", "sqrt", "int", "iint", "iiint", "iiiint", "lim", "to", "rightarrow", "partial",
     "begin", "end", "left", "right", "lvert", "rvert", "mathrm",
     "displaystyle", "textstyle", "scriptstyle", "quad", "qquad",
 })
@@ -71,6 +81,21 @@ _PARTIAL_PART_RE = re.compile(r"\\partial\s*([A-Za-z])" + _ORDER)
 _DIFFERENTIAL_RE = re.compile(r"(?:\\mathrm\{\s*d\s*\}|(?<![A-Za-z\\])d)\s*([A-Za-z])\s*$")
 _LIMIT_TARGET_RE = re.compile(r"\s*([A-Za-z])\s*(?:\\to|\\rightarrow)(?![A-Za-z])\s*(.+?)\s*", re.DOTALL)
 _FRAC_RE = re.compile(r"\\[dt]?frac(?![A-Za-z])")
+# Multiple integrals: \int, \iint, \iiint, \iiiint; spacing (read as a space); upright d.
+_INTEGRAL_RE = re.compile(r"\\(i{1,4})nt(?![A-Za-z])")
+_SPACING_RE = re.compile(r"\\(?:[,;:!]|(?:quad|qquad|displaystyle|textstyle|scriptstyle)(?![A-Za-z]))|[\t\n\r]")
+_UPRIGHT_D_RE = re.compile(r"\\mathrm\s*\{\s*d\s*\}")
+_LAST_DIFFERENTIAL_RE = re.compile(rf"(?:{_UPRIGHT_D_RE.pattern}|(?<![A-Za-z0-9_\\])d) *([A-Za-z]) *$")
+_GREEK_DIFFERENTIAL_RE = re.compile(
+    rf"(?:{_UPRIGHT_D_RE.pattern}|(?<![A-Za-z_\\])d) *\\(?:{'|'.join(sorted(_SYMBOL_COMMANDS - {'pi'}))})(?![A-Za-z])"
+)
+_FUNCTION_RE = re.compile(
+    r"\\(?:sin|cos|tan|sec|csc|cot|sinh|cosh|tanh|ln|log|exp|det|arcsin|arccos|arctan)(?![A-Za-z])"
+)
+_INDEXED_ROOT_RE = re.compile(r"\\sqrt\s*\[[^\]]*\]")
+_LATEX_TOKEN_RE = re.compile(r"\\[A-Za-z]+|\S")
+_CLAUSE_WORDS = frozenset({"from", "to", "wrt", "with", "respect", "as", "at", "for", "and"})
+_MULTI_OUTPUT_RE = re.compile(r"(?:double|triple|multiple) integrate ")
 # Translator output that starts a command, and Leibniz notation that only the command/ODE layers read.
 _COMMAND_OUTPUT_RE = re.compile(r"(?:limit|integrate|diff|partial|d\^[0-9]+/d[A-Za-z]\^[0-9]+)(?= )")
 _LEIBNIZ_RE = re.compile(r"d\s*(?:\^\s*\(?\s*[0-9]+\s*\)?)?\s*[A-Za-z]?\s*/\s*d\s*[A-Za-z]")
@@ -264,27 +289,191 @@ class _Expected:
     derivative: tuple[tuple[str, ...], int] | None = None  # (variables in the order applied, order)
 
 
+def _read_scripts(text: str, index: int) -> tuple[dict[str, str], int, int]:
+    """Read the bounds '_{..}' / '^{..}' at text[index]: ({marker: LaTeX}, number of scripts, next index)."""
+    markers: dict[str, str] = {}
+    count = 0
+    while True:
+        while index < len(text) and text[index] in " \t":
+            index += 1
+        if index >= len(text) or text[index] not in "_^":
+            return markers, count, index
+        marker, count = text[index], count + 1
+        group = _braced(text, index + 1)
+        if group:  # unbraced: exactly one character (checked in _normalize)
+            markers[marker], index = group
+        else:
+            markers[marker], index = text[index + 1], index + 2
+
+
+@dataclass(frozen=True, slots=True)
+class _MultipleIntegral:
+    """A multiple integral as the LaTeX writes it, read without the translator."""
+
+    text: str  # the LaTeX for the translator, with plain spacing
+    integrand: str
+    variables: tuple[str, ...]  # innermost first: the written order of the differentials
+    bounds: tuple[tuple[str, str], ...]  # LaTeX of (lower, upper); bounds[i] belongs to variables[i]
+
+
+def _check_exponent_binding(text: str, what: str) -> None:
+    """Reject forms where the translator binds an exponent (or '!') to the wrong part. It writes
+    \\sqrt[3]{x} as (x)^(1/3) and the braces of an argument as parentheses, so \\sqrt[3]{x}^2 would become
+    x^(1/9), \\ln\\sqrt[3]{x} (ln x)^(1/3) and \\sin{x}^2 (sin x)^2; and it ends the argument of \\log_{b}
+    after one word: \\log_{10} x^2 would become (log x)^2. Parentheses are always clear."""
+
+    def ambiguous(form: str) -> AmbiguousNotationError:
+        return AmbiguousNotationError(f"{form} in the {what} is ambiguous; put the argument or the whole term in parentheses")
+
+    def after(index: int) -> str:
+        return text[index:].lstrip(" ")
+
+    for match in _INDEXED_ROOT_RE.finditer(text):
+        group = _braced(text, match.end())
+        if group and after(group[1]).startswith(("^", "!")):
+            raise ambiguous("An exponent or '!' after \\sqrt[n]{...}")
+    for match in _FUNCTION_RE.finditer(text):
+        name = match.group()
+        markers, count, index = _read_scripts(text, match.end())
+        with_base = "_" in markers
+        if with_base and (name != "\\log" or count != 1 or markers["_"] == "\\"):
+            raise MathSyntaxError("Write a logarithm with a base as \\log_{b}(x)")
+        rest = after(index)
+        if rest.startswith("(") or re.match(r"\\left *\(", rest):
+            continue
+        if _INDEXED_ROOT_RE.match(rest):
+            raise ambiguous(f"{name} \\sqrt[n]{{...}} without parentheses")
+        fraction = _FRAC_RE.match(text, index)
+        group = _braced(text, fraction.end() if fraction else index)
+        if group and fraction:
+            group = _braced(text, group[1])
+        if group:
+            if after(group[1]).startswith(("^", "!")):
+                raise ambiguous(f"An exponent or '!' after the argument of {name}")
+        elif with_base:
+            word = re.match(r"[A-Za-z0-9]+", rest)
+            follows = rest[word.end():].lstrip(" ") if word else ""
+            closes_abs = follows.startswith("|") and text.count("|", 0, index) % 2 == 1
+            hidden = re.match(r"\}[} ]*[\^!]", follows)  # '{\log_{10} x}^2' looks like '\log_{10} x^2'
+            if word is None or hidden or not (
+                not follows or follows[0] in "+-)]}," or closes_abs or re.match(r"\\(?:right|rvert)(?![A-Za-z])", follows)
+            ):
+                raise ambiguous("The argument of \\log_{b}")
+
+
+def _check_integral_part(text: str, what: str) -> None:
+    """Reject text that is empty, could add a clause to the command, or hides a differential."""
+    if not text.strip():
+        raise MathSyntaxError(f"The {what} is missing")
+    if _UPRIGHT_D_RE.search(text):
+        raise AmbiguousNotationError(
+            f"'\\mathrm{{d}}' in the {what} looks like a differential; put all differentials at the end,"
+            " or write a plain d for a variable"
+        )
+    depth = arguments = 0  # arguments: how many {...} the last token still takes
+    groups: list[tuple[bool, int]] = []  # open braces: (is an argument, arguments still to come after it)
+    brackets: list[bool] = []  # open '[': is it the root index of \sqrt[n]{...}
+    previous = before = ""
+    tokens = _LATEX_TOKEN_RE.findall(text)
+    for token, following in zip(tokens, tokens[1:] + [""]):
+        depth += (token in "([{") - (token in ")]}")
+        visible = token != "\\mathrm"
+        if token == "{":
+            visible = arguments > 0
+            groups.append((visible, max(arguments - 1, 0)))
+            arguments = 0
+        elif token == "}":
+            visible, arguments = groups.pop()
+        elif token == "[":
+            brackets.append(previous == "\\sqrt")
+            arguments = 0
+        elif token == "]":  # the radicand of \sqrt[n]{...} is an argument, not a grouping brace
+            arguments = int(brackets.pop()) if brackets else 0
+        elif visible:
+            arguments = 2 if _FRAC_RE.fullmatch(token) else int(token in ("^", "_", "\\sqrt"))
+        if not visible:  # grouping braces and \mathrm do not show: 'y{d}x' looks like 'y dx'
+            continue
+        if token == "=" or (token == "," and depth == 0):
+            raise MathSyntaxError(f"'{token}' is not allowed in the {what}")
+        constant = token == "\\pi" or (token in ("e", "E") and following == "^")  # d\pi, d e^{x}: products
+        if previous == "d" and before != "_" and not constant and (token.isalpha() or token[1:] in _SYMBOL_COMMANDS):
+            # spaces mean nothing in LaTeX: 'y dx', 'ydx' and 'y d x' look the same
+            raise AmbiguousNotationError(
+                f"'d{token}' in the {what} looks like a differential; put all differentials at the end,"
+                " or write d \\cdot ... for a product"
+            )
+        before, previous = previous, token
+    for word in re.findall(r"[A-Za-z]+", re.sub(r"\\[A-Za-z]+", " ", text)):
+        if word.lower() in _CLAUSE_WORDS:
+            raise AmbiguousNotationError(f"'{word}' in the {what} is ambiguous; separate the letters with spaces")
+    _check_exponent_binding(text, what)
+
+
+def _read_multiple_integral(text: str, limits: ParserLimits) -> _MultipleIntegral | None:
+    """Read and check the structure of a multiple integral before anything is translated or parsed;
+    None if there is no integral or a single one."""
+    signs = [len(match.group(1)) for match in _INTEGRAL_RE.finditer(text)]
+    order = sum(signs)
+    if order < 2:
+        return None
+
+    def check_order(count: int) -> None:
+        if count > limits.max_integral_order:
+            raise LimitExceededError("max_integral_order", f"At most {limits.max_integral_order} integrals are allowed")
+
+    check_order(order)
+    for command in ("\\begin", "\\lim", "\\partial"):
+        if command in text:
+            raise MathSyntaxError(f"'{command}' is not supported in a multiple integral")
+    text = _SPACING_RE.sub(" ", text).strip()
+
+    outer_to_inner: list[tuple[str, str] | None] = []
+    position = 0
+    while match := _INTEGRAL_RE.match(text, position):
+        markers, count, position = _read_scripts(text, match.end())
+        if not markers:
+            outer_to_inner.append(None)
+            continue
+        if len(match.group(1)) > 1:
+            raise MathSyntaxError("Bounds or regions on \\iint are not supported; write one \\int_{a}^{b} per variable")
+        if "\\" in markers.values():  # '_\pi': only the backslash was read
+            raise AmbiguousNotationError("Write the bounds with braces, e.g. \\int_{\\pi}^{2}")
+        if count != 2 or len(markers) != 2:
+            raise MathSyntaxError("A definite integral needs both bounds, e.g. \\int_{0}^{1}; an indefinite one none")
+        outer_to_inner.append((markers["_"], markers["^"]))
+    if len(outer_to_inner) != len(signs):
+        raise MathSyntaxError("Multiple integrals must start with all their integral signs, e.g. \\int \\int x y \\, dx \\, dy")
+    bounds = tuple(pair for pair in reversed(outer_to_inner) if pair is not None)
+    if bounds and len(bounds) != order:
+        raise MathSyntaxError("Give bounds on every integral of a multiple integral, or on none")
+
+    integrand, letters = text[position:], []
+    while len(letters) <= limits.max_integral_order and (match := _LAST_DIFFERENTIAL_RE.search(integrand)):
+        letters.append(match.group(1))
+        integrand = integrand[:match.start()]
+    check_order(len(letters))
+    if _GREEK_DIFFERENTIAL_RE.search(integrand):
+        raise MathSyntaxError("Differentials such as d\\theta are not supported yet; use a one-letter variable")
+    if len(letters) != order:
+        raise MathSyntaxError(
+            f"{order} integrals need exactly {order} differentials at the end, e.g. '\\, dx \\, dy'; got {len(letters)}"
+        )
+    if len(set(letters)) != order:
+        raise MathSyntaxError("Each integration variable may appear only once")
+    _check_integral_part(integrand, "integrand")
+    for lower, upper in bounds:
+        _check_integral_part(lower, "lower bound")
+        _check_integral_part(upper, "upper bound")
+    text = _UPRIGHT_D_RE.sub(" d", text)  # only trailing differentials are left; the translator needs the space
+    return _MultipleIntegral(text, integrand.strip(), tuple(reversed(letters)), bounds)
+
+
 def _check_structure(text: str) -> _Expected:
     """Reject forms that the translator would silently drop or change; return what must survive."""
     expected: dict = {}
-    integrals = [m.end() for m in re.finditer(r"\\int(?![A-Za-z])", text)]
-    if len(integrals) > 1:
-        raise MathSyntaxError("Multiple integrals are not supported yet")
-    for position in integrals:
-        markers: dict[str, str] = {}
-        count = 0
-        index = position
-        while True:
-            while index < len(text) and text[index] in " \t":
-                index += 1
-            if index >= len(text) or text[index] not in "_^":
-                break
-            marker, count = text[index], count + 1
-            group = _braced(text, index + 1)
-            if group:  # unbraced: exactly one character (checked in _normalize)
-                markers[marker], index = group
-            else:
-                markers[marker], index = text[index + 1], index + 2
+    # at most one: multiple integrals take their own route (_read_multiple_integral)
+    for position in [m.end() for m in re.finditer(r"\\int(?![A-Za-z])", text)]:
+        markers, count, index = _read_scripts(text, position)
         if count != len(markers) or len(markers) == 1:
             raise MathSyntaxError("A definite integral needs both bounds, e.g. \\int_{0}^{1}; an indefinite one none")
         tail = re.sub(r"\\[,;:!]", " ", text[index:])
@@ -384,6 +573,37 @@ def _verify_command(command: SafeCommand, expected: _Expected, limits: ParserLim
     return command
 
 
+def _parse_multiple_integral(integral: _MultipleIntegral, limits: ParserLimits) -> SafeLatexResult:
+    """Translate and parse a multiple integral, then cross-check every part against the LaTeX."""
+    translated = _translate(integral.text)
+    if not _MULTI_OUTPUT_RE.match(translated):
+        raise _mismatch("multiple integral")
+    if integral.bounds:  # the command layer keeps this order or rejects it; it never reorders
+        translated += " wrt " + ", ".join(integral.variables)
+    _check_translated_length(translated, limits)
+    command = parse_safe_command(translated, limits)  # all parts share one token budget
+
+    # Only after the whole command fits the limits: one more parse of each part, never nested.
+    if command.operation != "multi_integrate":
+        raise _mismatch("multiple integral")
+    if command.variables != tuple(Symbol(name) for name in integral.variables):
+        raise _mismatch("integration order")
+    bounds = tuple((_latex_value(lower, limits), _latex_value(upper, limits)) for lower, upper in integral.bounds)
+    if command.multi_bounds != bounds:
+        raise _mismatch("integral bounds")
+    if command.expression != _latex_value(integral.integrand, limits):
+        raise _mismatch("integrand")
+    return SafeLatexResult("command", translated, command)
+
+
+def _check_translated_length(translated: str, limits: ParserLimits) -> None:
+    if len(translated) > limits.max_input_length:
+        raise LimitExceededError(
+            "max_input_length",
+            f"Translated input is too long ({len(translated)} characters; limit is {limits.max_input_length}).",
+        )
+
+
 def _translate(text: str) -> str:
     try:
         return latex_to_mathbridge(text)
@@ -409,14 +629,13 @@ def parse_safe_latex(latex: str, limits: ParserLimits = DEFAULT_LIMITS) -> SafeL
     if not body:
         raise MathSyntaxError("Please enter a mathematical expression.")
     normalized = _normalize(body)
+    integral = _read_multiple_integral(normalized, limits)
+    if integral is not None:
+        return _parse_multiple_integral(integral, limits)
     expected = _check_structure(normalized)
 
     translated = _translate(normalized)
-    if len(translated) > limits.max_input_length:
-        raise LimitExceededError(
-            "max_input_length",
-            f"Translated input is too long ({len(translated)} characters; limit is {limits.max_input_length}).",
-        )
+    _check_translated_length(translated, limits)
     if "del/del" in translated:  # defensive: inline \partial operators are rejected above
         raise MathSyntaxError("\\partial is only supported in \\frac{\\partial}{\\partial x} at the start")
 

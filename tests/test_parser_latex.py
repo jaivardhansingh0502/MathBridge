@@ -192,8 +192,8 @@ _TRANSLATOR_TEST_INPUTS = [
     r"y'' + y = 0, y(0) = 1, y'(0) = 0", r"\frac{dy}{dx} + 2y = 0, y(0) = 3", r"\frac{d^{2}y}{dx^{2}} + y = 0",
     r"\frac{d^{2}}{dx^{2}}(x^{4})", r"\log_{2}(8)", r"\log_{10}(x)", r"|x - 2| = 3",
 ]
-# Supported by the translator and the old parser, not (yet) by the safe command layer.
-_TRANSLATOR_TEST_UNSUPPORTED = [
+# Multiple integrals (step 4B-3); more in test_parser_latex_multi_integral.py.
+_TRANSLATOR_TEST_MULTIPLE = [
     r"\iint x y \, dx \, dy",
     r"\int_{0}^{1} \int_{0}^{y} x y \, dx \, dy",
     r"\int_{0}^{1} \int_{0}^{1-x} \int_{0}^{1-x-y} x y z \, dz \, dy \, dx",
@@ -205,10 +205,18 @@ def test_translator_test_inputs_are_accepted(latex: str) -> None:
     assert isinstance(parse_safe_latex(latex), SafeLatexResult)
 
 
-@pytest.mark.parametrize("latex", _TRANSLATOR_TEST_UNSUPPORTED)
-def test_multiple_integrals_are_rejected_explicitly(latex: str) -> None:
-    with pytest.raises(MathSyntaxError, match="(?i)multiple integrals|iint"):
-        parse_safe_latex(latex)
+@pytest.mark.parametrize(
+    "latex, expression, variables, bounds",
+    [
+        (_TRANSLATOR_TEST_MULTIPLE[0], x * y, (x, y), ()),
+        (_TRANSLATOR_TEST_MULTIPLE[1], x * y, (x, y), ((0, y), (0, 1))),
+        (_TRANSLATOR_TEST_MULTIPLE[2], x * y * z, (z, y, x), ((0, 1 - x - y), (0, 1 - x), (0, 1))),
+    ],
+)
+def test_multiple_integrals_are_parsed_exactly(latex: str, expression, variables, bounds) -> None:
+    command = parse_safe_latex(latex).value
+    assert command.operation == "multi_integrate" and command.expression == expression
+    assert command.variables == variables and command.multi_bounds == bounds
 
 
 @pytest.mark.parametrize("latex", ["", "   ", "$$   $$", r"\frac{1}{2", r"\sqrt[3{x}", r"\unknownfoo{x}"])
@@ -271,7 +279,7 @@ def test_translator_is_reused_unchanged() -> None:
         (r"\{x\}", MathSyntaxError, "Unsupported"),
         (r"x \% 2", MathSyntaxError, "Unsupported"),
         (r"\pm 2", MathSyntaxError, "Unsupported"),
-        (r"\iint x", MathSyntaxError, "Unsupported"),
+        (r"\iint x", MathSyntaxError, "2 integrals need exactly 2 differentials"),
         (r"\varepsilon", MathSyntaxError, "Unsupported"),
         (r"x < 2", MathSyntaxError, "character"),
         (r"x \leq 2", MathSyntaxError, "Unsupported"),
@@ -756,7 +764,7 @@ def test_adversarial_inputs_finish_quickly_in_isolation() -> None:
 
 # 5. No fallback to the old parsers
 
-@pytest.mark.parametrize("latex", _TRANSLATOR_TEST_INPUTS + _TRANSLATOR_TEST_UNSUPPORTED + [r"\frac{1}{2", "x^10"])
+@pytest.mark.parametrize("latex", _TRANSLATOR_TEST_INPUTS + _TRANSLATOR_TEST_MULTIPLE + [r"\frac{1}{2", "x^10"])
 def test_no_legacy_parser_is_ever_called(latex: str, monkeypatch) -> None:
     from mathbridge.parser import expression_parser, matrix_parser
 
