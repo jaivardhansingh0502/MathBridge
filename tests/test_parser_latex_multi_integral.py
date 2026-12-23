@@ -376,11 +376,14 @@ def test_upright_d_is_rejected_in_bounds(bound: str) -> None:
         parse_safe_latex(rf"\int_{{0}}^{{{bound}}}\int_{{0}}^{{1}} x \, dx \, dy")
 
 
-@pytest.mark.parametrize("latex, expression", [  # single integrals keep the old reading until the team decides
-    (r"\int \log_{10} x^{2} \, dx", log(x, 10) ** 2), (r"\int \sqrt[3]{d} x \, dx", d ** Rational(1, 3) * x),
-])
+@pytest.mark.parametrize("latex, expression", [(r"\int \sqrt[3]{d} x \, dx", d ** Rational(1, 3) * x)])
 def test_single_integral_reading_is_unchanged(latex: str, expression) -> None:
     assert parse_safe_latex(latex).value.expression == expression
+
+
+def test_single_integral_log_base_binding_is_rejected() -> None:  # step 4B-4: was silently (log_10 x)^2
+    with pytest.raises(AmbiguousNotationError, match="log"):
+        parse_safe_latex(r"\int \log_{10} x^{2} \, dx")
 
 
 # ---------------------------------------------------------------------------
